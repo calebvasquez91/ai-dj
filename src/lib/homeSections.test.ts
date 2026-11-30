@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Playlist, Track } from "@/types/music";
-import { HOME_CHIPS, chipView, mixedForYou, pinnedFirst, quickPicks, recentlyAdded, recentlyPlayed, seededRandom, shuffledPlaylists } from "./homeSections";
+import { HOME_CHIPS, chipView, mixedForYou, newestFirst, quickPicks, recentlyAdded, recentlyPlayed, seededRank, shuffledPlaylists } from "./homeSections";
 
 function track(id: string, extra: Partial<Track> = {}): Track {
   return { id, title: id, artist: `artist-${id}`, source: "local", sourceUrl: `/t/${id}`, durationSec: 200, addedAt: 0, ...extra } as Track;
@@ -81,33 +81,35 @@ describe("chipView", () => {
   });
 });
 
-describe("pinnedFirst", () => {
+describe("newestFirst (the Playlists page)", () => {
   const pl = (id: string, createdAt: number, theme?: string): Playlist => ({ id, name: id, tracks: [], createdAt, theme });
 
-  it("puts Spooky Music first and the rest newest first", () => {
-    expect(pinnedFirst([pl("old", 1), pl("spooky", 0, "spooky"), pl("new", 9)]).map((p) => p.id)).toEqual(["spooky", "new", "old"]);
+  it("lists every playlist newest first, Spooky Music among them and not pinned", () => {
+    expect(newestFirst([pl("old", 1), pl("spooky", 0, "spooky"), pl("new", 9)]).map((p) => p.id)).toEqual(["new", "old", "spooky"]);
+    expect(newestFirst([pl("spooky", 5, "spooky"), pl("new", 9), pl("old", 1)]).map((p) => p.id)).toEqual(["new", "spooky", "old"]);
   });
 
-  it("does not reorder what it was given", () => {
-    const input = [pl("a", 1), pl("b", 2)];
-    pinnedFirst(input);
-    expect(input.map((p) => p.id)).toEqual(["a", "b"]);
+  it("breaks a tie by id, and does not reorder what it was given", () => {
+    const input = [pl("b", 1), pl("a", 1), pl("c", 2)];
+    expect(newestFirst(input).map((p) => p.id)).toEqual(["c", "a", "b"]);
+    expect(input.map((p) => p.id)).toEqual(["b", "a", "c"]);
   });
 });
 
 describe("shuffledPlaylists (Home's quick-access grid)", () => {
-  const pl = (id: string, createdAt: number, theme?: string): Playlist => ({ id, name: id, tracks: [], createdAt, theme });
+  const pl = (id: string, createdAt: number, theme?: string, name = id): Playlist => ({ id, name, tracks: [], createdAt, theme });
   const many = [pl("a", 1), pl("b", 2), pl("spooky", 0, "spooky"), pl("c", 3), pl("d", 4), pl("e", 5), pl("f", 6), pl("g", 7), pl("h", 8)];
+  const ids = (list: Playlist[]) => list.map((p) => p.id);
 
   it("is the same for the same seed, whatever order the playlists arrive in", () => {
-    const first = shuffledPlaylists(many, 42, 6).map((p) => p.id);
-    expect(shuffledPlaylists(many, 42, 6).map((p) => p.id)).toEqual(first);
-    expect(shuffledPlaylists([...many].reverse(), 42, 6).map((p) => p.id)).toEqual(first);
+    const first = ids(shuffledPlaylists(many, 42, 6));
+    expect(ids(shuffledPlaylists(many, 42, 6))).toEqual(first);
+    expect(ids(shuffledPlaylists([...many].reverse(), 42, 6))).toEqual(first);
   });
 
   it("differs between seeds, so each visit shows a different grid", () => {
     const orders = new Set<string>();
-    for (let seed = 1; seed <= 30; seed++) orders.add(shuffledPlaylists(many, seed, 6).map((p) => p.id).join(","));
+    for (let seed = 1; seed <= 30; seed++) orders.add(ids(shuffledPlaylists(many, seed, 6)).join(","));
     expect(orders.size).toBeGreaterThan(10);
   });
 
@@ -128,19 +130,37 @@ describe("shuffledPlaylists (Home's quick-access grid)", () => {
     const input = [...many];
     const grid = shuffledPlaylists(input, 7, 6);
     expect(grid).toHaveLength(6);
-    expect(new Set(grid.map((p) => p.id)).size).toBe(6);
-    expect(input.map((p) => p.id)).toEqual(many.map((p) => p.id));
+    expect(new Set(ids(grid)).size).toBe(6);
+    expect(ids(input)).toEqual(ids(many));
     expect(shuffledPlaylists(many, 7, 99)).toHaveLength(many.length);
     expect(shuffledPlaylists([], 7, 6)).toEqual([]);
     expect(shuffledPlaylists(many, 7, 0)).toEqual([]);
   });
 
-  it("seededRandom stays in [0, 1) and repeats for a seed", () => {
-    const r = seededRandom(5);
-    const run = Array.from({ length: 50 }, () => r());
-    expect(run.every((n) => n >= 0 && n < 1)).toBe(true);
-    const again = seededRandom(5);
-    expect(Array.from({ length: 50 }, () => again())).toEqual(run);
+  it("holds steady while the pool changes: adding or removing a playlist never moves the others relative to each other", () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const before = ids(shuffledPlaylists(many, seed, 99));
+      const withNew = ids(shuffledPlaylists([...many, pl("zz-new", 99)], seed, 99));
+      expect(withNew.filter((id) => id !== "zz-new")).toEqual(before);
+      const without = ids(shuffledPlaylists(many.filter((p) => p.id !== "c"), seed, 99));
+      expect(without).toEqual(before.filter((id) => id !== "c"));
+    }
+  });
+
+  it("a rename or a change to a playlist's songs does not move it (only its id counts)", () => {
+    const edited = many.map((p) => (p.id === "d" ? { ...p, name: "Renamed", createdAt: 999, tracks: [{ id: "x" }] as unknown as Playlist["tracks"] } : p));
+    for (let seed = 1; seed <= 20; seed++) expect(ids(shuffledPlaylists(edited, seed, 99))).toEqual(ids(shuffledPlaylists(many, seed, 99)));
+  });
+
+  it("seededRank stays in [0, 1), repeats for a seed and text, and spreads over the range", () => {
+    expect(seededRank(5, "playlist-1")).toBe(seededRank(5, "playlist-1"));
+    expect(seededRank(5, "playlist-1")).not.toBe(seededRank(6, "playlist-1"));
+    expect(seededRank(5, "playlist-1")).not.toBe(seededRank(5, "playlist-2"));
+    const ranks = Array.from({ length: 400 }, (_, i) => seededRank(i, `id-${i}`));
+    expect(ranks.every((n) => n >= 0 && n < 1)).toBe(true);
+    const low = ranks.filter((n) => n < 0.5).length;
+    expect(low).toBeGreaterThan(140);
+    expect(low).toBeLessThan(260);
   });
 });
 

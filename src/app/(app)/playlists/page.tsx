@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/store";
-import { pinnedFirst } from "@/lib/homeSections";
+import { newestFirst } from "@/lib/homeSections";
 import { PlusIcon, SparklesIcon } from "@/components/Icons";
 import { useCurateUi } from "@/lib/curateClient";
 import { SmartPlaylists } from "@/components/SmartPlaylists";
@@ -20,9 +20,7 @@ export default function PlaylistsPage() {
     if (id) router.push(`/playlist?id=${id}`);
   }
 
-  const ordered = pinnedFirst(playlists);
-  const spooky = ordered.find((p) => p.theme === "spooky");
-  const others = ordered.filter((p) => p.theme !== "spooky");
+  const ordered = newestFirst(playlists);
   const count = (n: number) => `${n} song${n === 1 ? "" : "s"}`;
 
   return (
@@ -51,28 +49,24 @@ export default function PlaylistsPage() {
         <Text variant="secondary">Playlists you create will show up here.</Text>
       ) : (
         <>
-          {spooky && (
-            <button
-              type="button"
-              onClick={() => router.push(`/playlist?id=${spooky.id}`)}
-              className="spooky-card-pulse flex w-full items-center gap-4 rounded-card p-4 text-left text-white transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-w-md"
-              style={{ background: "linear-gradient(135deg, #1a0500, #3d1200)" }}
-            >
-              <span className="text-4xl" aria-hidden="true">
-                🎃
-              </span>
-              <span className="min-w-0">
-                <span className="block truncate text-lg font-bold">{spooky.name}</span>
-                <span className="block text-sm text-white/70">{count(spooky.tracks.length)}</span>
-              </span>
-            </button>
-          )}
           <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 desktop:grid-cols-5">
-            {others.map((p) => (
-              <li key={p.id}>
+            {ordered.map((p) => (
+              <li key={p.id} className={p.theme === "spooky" ? "spooky-card-pulse rounded-card" : undefined}>
                 <MediaCard
                   href={`/playlist?id=${p.id}`}
-                  cover={<PlaylistCover playlist={p} />}
+                  cover={
+                    p.theme === "spooky" ? (
+                      <div
+                        className="flex h-full w-full items-center justify-center rounded-lg text-5xl"
+                        style={{ background: "linear-gradient(135deg, #1a0500, #3d1200)" }}
+                        aria-hidden="true"
+                      >
+                        🎃
+                      </div>
+                    ) : (
+                      <PlaylistCover playlist={p} />
+                    )
+                  }
                   title={p.name}
                   subtitle={count(p.tracks.length)}
                 />

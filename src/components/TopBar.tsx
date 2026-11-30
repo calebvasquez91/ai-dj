@@ -502,9 +502,11 @@ export function TopBar() {
       {/* A phone's top bar: the wordmark, with the search box swapped in for it on the Search page, and the account button
           at the right on every page (Log out and Dark mode live there now that there is no side panel). */}
       {!onSearchPage && (
-        <Link href="/" aria-label="Que DJ, go to Home" className="tablet:hidden flex-1 min-w-0 text-xl wordmark">
-          Que DJ
-        </Link>
+        <div className="tablet:hidden flex-1 min-w-0">
+          <Link href="/" aria-label="Que DJ, go to Home" className="inline-block text-xl wordmark">
+            Que DJ
+          </Link>
+        </div>
       )}
       <div ref={wrapRef} className={`flex-1 min-w-0 max-w-xl mx-auto relative ${onSearchPage ? "" : "max-tablet:hidden"}`}>
         <button
