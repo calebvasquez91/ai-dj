@@ -98,6 +98,7 @@ import { FX_LOAD_IDLE, beginFxRequest, finishFxRequest, pressFx, resetFxLoad, ty
 import { energyProfileFromPeaks } from "@/lib/energyProfile";
 import { getEligibleFX, isHalloweenFx } from "@/lib/fxAffinity";
 import { requestFxPlan } from "@/lib/fxPlanClient";
+import { clearEngineOutput, setEngineOutput } from "@/lib/padOutput";
 import { nextFxToSchedule, type PlannedFx } from "@/lib/fxScheduler";
 import { songMapMatchesBpm } from "@/lib/phrase-align";
 import { requestLoopPick } from "@/lib/loopApi";
@@ -1281,6 +1282,7 @@ export function DualDeckStage() {
     audioCtxRef.current = graph.ctx;
     masterGainRef.current = graph.masterGain;
     deckNodesRef.current = graph.decks;
+    setEngineOutput(graph.ctx, graph.masterGain); // the DJ board's pads play through this graph while a song is loaded (lib/padOutput.ts)
 
     return () => {
       // Intentionally does not close the AudioContext or clear
@@ -1290,6 +1292,7 @@ export function DualDeckStage() {
       audioCtxRef.current = null;
       deckNodesRef.current = { A: null, B: null };
       masterGainRef.current = null;
+      clearEngineOutput();
     };
   }, []);
 
