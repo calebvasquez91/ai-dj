@@ -127,9 +127,36 @@ export function chipView(chip: HomeChip): { showMixes: boolean; showMusic: boole
   return { showMixes: true, showMusic: true, mood: chip };
 }
 
-/** Playlists for the quick-access grid and the playlist lists: Spooky Music pinned first, then the newest. */
-export function pinnedFirst(playlists: readonly Playlist[]): Playlist[] {
-  const spooky = playlists.filter((p) => p.theme === "spooky");
-  const rest = playlists.filter((p) => p.theme !== "spooky").sort((a, b) => b.createdAt - a.createdAt);
-  return [...spooky, ...rest];
+/** Playlists for the Playlists page: every playlist (Spooky Music too, which is no longer pinned) newest first. Does not reorder its input. */
+export function newestFirst(playlists: readonly Playlist[]): Playlist[] {
+  return [...playlists].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * A number in [0, 1) that depends only on `seed` and `text` (FNV-1a over the text, started from the seed, then mixed so near seeds and near ids land far apart): the
+ * same pair always gives the same number, and one playlist's number never depends on which other playlists there are.
+ */
+export function seededRank(seed: number, text: string): number {
+  let h = (seed ^ 0x811c9dc5) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * The quick-access playlists on Home: every playlist (Spooky Music too, which is no longer pinned to the top) in an order that depends only on `seed`, the first `limit` of
+ * them. Each playlist is ranked by seededRank(seed, id), so adding, removing or renaming a playlist never moves the others relative to each other: Home picks a new seed each time
+ * it is arrived at, so the grid is different every visit, and it stays put (a new playlist just slots in) while the person is on the page. Does not reorder its input.
+ */
+export function shuffledPlaylists(playlists: readonly Playlist[], seed: number, limit: number): Playlist[] {
+  const ranked = playlists.map((p) => ({ p, rank: seededRank(seed, p.id) }));
+  ranked.sort((a, b) => a.rank - b.rank || (a.p.id < b.p.id ? -1 : a.p.id > b.p.id ? 1 : 0));
+  return ranked.slice(0, Math.max(0, limit)).map((r) => r.p);
 }

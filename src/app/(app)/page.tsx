@@ -6,7 +6,7 @@ import { useStore } from "@/lib/store";
 import { useLiked } from "@/lib/liked";
 import { likedTracks } from "@/lib/library";
 import { buildMixes, tracksForMood } from "@/lib/moods";
-import { HOME_CHIPS, chipView, mixedForYou, pinnedFirst, quickPicks, recentlyAdded, recentlyPlayed, type HomeChip } from "@/lib/homeSections";
+import { HOME_CHIPS, chipView, mixedForYou, quickPicks, recentlyAdded, recentlyPlayed, shuffledPlaylists, type HomeChip } from "@/lib/homeSections";
 import { coverGradient } from "@/lib/coverGradient";
 import { useCurateUi } from "@/lib/curateClient";
 import { PlayIcon, ShuffleIcon, SparklesIcon } from "@/components/Icons";
@@ -87,6 +87,8 @@ export default function Home() {
   const likedIds = useLiked((s) => s.ids);
   const [chip, setChip] = useState<HomeChip>("all");
   const view = chipView(chip);
+  // A new seed every time Home is arrived at (the page remounts on each arrival), held while the person is on it: the playlist grid differs per visit but never jumps around.
+  const [visitSeed] = useState(() => Math.floor(Math.random() * 2 ** 31));
 
   const { rootRef, offset, refreshing } = usePullToRefresh(async () => {
     const { loadLibrary, loadPlaylists } = useStore.getState();
@@ -106,7 +108,7 @@ export default function Home() {
   const played = useMemo(() => narrow(recentlyPlayed(history, 12)), [narrow, history]);
   const mixed = useMemo(() => narrow(mixedForYou(localLibrary, history, 12)), [narrow, localLibrary, history]);
 
-  const pinned = useMemo(() => pinnedFirst(playlists).slice(0, 6), [playlists]);
+  const pinned = useMemo(() => shuffledPlaylists(playlists, visitSeed, 6), [playlists, visitSeed]);
   const mixCards = useMemo<MixCardData[]>(() => {
     const moodCards = mixes
       .filter((m) => !view.mood || m.mood === view.mood)
