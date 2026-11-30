@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Playlist, Track } from "@/types/music";
-import { HOME_CHIPS, chipView, mixedForYou, pinnedFirst, quickPicks, recentlyAdded, recentlyPlayed } from "./homeSections";
+import { HOME_CHIPS, chipView, mixedForYou, pinnedFirst, quickPicks, recentlyAdded, recentlyPlayed, seededRandom, shuffledPlaylists } from "./homeSections";
 
 function track(id: string, extra: Partial<Track> = {}): Track {
   return { id, title: id, artist: `artist-${id}`, source: "local", sourceUrl: `/t/${id}`, durationSec: 200, addedAt: 0, ...extra } as Track;
@@ -92,6 +92,55 @@ describe("pinnedFirst", () => {
     const input = [pl("a", 1), pl("b", 2)];
     pinnedFirst(input);
     expect(input.map((p) => p.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("shuffledPlaylists (Home's quick-access grid)", () => {
+  const pl = (id: string, createdAt: number, theme?: string): Playlist => ({ id, name: id, tracks: [], createdAt, theme });
+  const many = [pl("a", 1), pl("b", 2), pl("spooky", 0, "spooky"), pl("c", 3), pl("d", 4), pl("e", 5), pl("f", 6), pl("g", 7), pl("h", 8)];
+
+  it("is the same for the same seed, whatever order the playlists arrive in", () => {
+    const first = shuffledPlaylists(many, 42, 6).map((p) => p.id);
+    expect(shuffledPlaylists(many, 42, 6).map((p) => p.id)).toEqual(first);
+    expect(shuffledPlaylists([...many].reverse(), 42, 6).map((p) => p.id)).toEqual(first);
+  });
+
+  it("differs between seeds, so each visit shows a different grid", () => {
+    const orders = new Set<string>();
+    for (let seed = 1; seed <= 30; seed++) orders.add(shuffledPlaylists(many, seed, 6).map((p) => p.id).join(","));
+    expect(orders.size).toBeGreaterThan(10);
+  });
+
+  it("does not pin Spooky Music to the top: it is in the pool like the rest, and turns up first sometimes and not others", () => {
+    const first = new Set<string>();
+    const inGrid = new Set<boolean>();
+    for (let seed = 1; seed <= 200; seed++) {
+      const grid = shuffledPlaylists(many, seed, 6);
+      first.add(grid[0].id);
+      inGrid.add(grid.some((p) => p.theme === "spooky"));
+    }
+    expect(first.has("spooky")).toBe(true);
+    expect(first.size).toBeGreaterThan(3);
+    expect(inGrid).toEqual(new Set([true, false])); // sometimes in the six, sometimes not
+  });
+
+  it("returns each playlist at most once, respects the limit, and never reorders its input", () => {
+    const input = [...many];
+    const grid = shuffledPlaylists(input, 7, 6);
+    expect(grid).toHaveLength(6);
+    expect(new Set(grid.map((p) => p.id)).size).toBe(6);
+    expect(input.map((p) => p.id)).toEqual(many.map((p) => p.id));
+    expect(shuffledPlaylists(many, 7, 99)).toHaveLength(many.length);
+    expect(shuffledPlaylists([], 7, 6)).toEqual([]);
+    expect(shuffledPlaylists(many, 7, 0)).toEqual([]);
+  });
+
+  it("seededRandom stays in [0, 1) and repeats for a seed", () => {
+    const r = seededRandom(5);
+    const run = Array.from({ length: 50 }, () => r());
+    expect(run.every((n) => n >= 0 && n < 1)).toBe(true);
+    const again = seededRandom(5);
+    expect(Array.from({ length: 50 }, () => again())).toEqual(run);
   });
 });
 

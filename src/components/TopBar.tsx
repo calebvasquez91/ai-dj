@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -500,7 +501,11 @@ export function TopBar() {
       </div>
       {/* A phone's top bar: the wordmark, with the search box swapped in for it on the Search page, and the account button
           at the right on every page (Log out and Dark mode live there now that there is no side panel). */}
-      {!onSearchPage && <span className="tablet:hidden flex-1 min-w-0 text-xl wordmark">Que DJ</span>}
+      {!onSearchPage && (
+        <Link href="/" aria-label="Que DJ, go to Home" className="tablet:hidden flex-1 min-w-0 text-xl wordmark">
+          Que DJ
+        </Link>
+      )}
       <div ref={wrapRef} className={`flex-1 min-w-0 max-w-xl mx-auto relative ${onSearchPage ? "" : "max-tablet:hidden"}`}>
         <button
           type="button"
