@@ -25,6 +25,9 @@ const RESULTS_PAGE = 100;
 /** How many songs the All view shows before "Show all". */
 const ALL_PREVIEW = 5;
 
+/** The results scroll inside the page's main area, which a change of only the query string does not take back to the top. */
+const scrollToTop = () => document.querySelector("main")?.scrollTo(0, 0);
+
 const songCount = (n: number) => `${n} song${n === 1 ? "" : "s"}`;
 
 /** A round picture for an artist: their first song's cover when it has one, else the generated gradient with the artist's initial. */
@@ -227,13 +230,18 @@ export function SearchResultsView({ query }: { query: string }) {
   const songs = useMemo(() => (top?.kind === "artist" ? songsLedByArtist(rankedSongs, top.artist) : rankedSongs), [top, rankedSongs]);
   const artist = useMemo(() => (artistName == null ? null : (artistIndex.find((a) => a.name === artistName) ?? null)), [artistIndex, artistName]);
   const show = (view: { tab?: Tab; artist?: string | null }) => {
+    const target = resultsHref(query, view);
+    // Already showing that view (the chip that is selected was tapped again): nothing to add to the history.
+    if (target === resultsHref(query, { tab, artist: artistName })) return;
     movedHere.current = true;
-    router.push(resultsHref(query, view));
+    router.push(target);
+    scrollToTop();
   };
   const openArtist = (entry: ArtistEntry) => show({ artist: entry.name });
   const closeArtist = () => {
     if (movedHere.current) router.back();
     else router.replace(resultsHref(query, { tab }));
+    scrollToTop();
   };
   const nothing = libraryLoaded && songs.length === 0 && artists.length === 0 && matchedPlaylists.length === 0;
 
