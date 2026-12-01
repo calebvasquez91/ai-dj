@@ -22,7 +22,7 @@ describe("splitArtists: the artists named in a credit", () => {
     expect(splitArtists("Kendrick Lamar ft Ink, Roddy Ricch & Sam Dew")).toEqual(["Kendrick Lamar", "Ink", "Roddy Ricch", "Sam Dew"]);
     expect(splitArtists("Bad Bunny & Young Miko vs Trey Songz")).toEqual(["Bad Bunny", "Young Miko", "Trey Songz"]);
     expect(splitArtists("Kehlani x Jhene Aiko")).toEqual(["Kehlani", "Jhene Aiko"]);
-    expect(splitArtists("Chase and Status")).toEqual(["Chase", "Status"]);
+    expect(splitArtists("Carla and Marcus")).toEqual(["Carla", "Marcus"]);
   });
 
   it("splits the Spanish \"y\" between words, and an Artist - Title credit keeps only the artist", () => {
@@ -41,6 +41,14 @@ describe("splitArtists: the artists named in a credit", () => {
     expect(splitArtists("Tyler, The Creator")).toEqual(["Tyler, The Creator"]);
     expect(splitArtists("Earth, Wind & Fire")).toEqual(["Earth, Wind & Fire"]);
     expect(splitArtists("Drake ft Tyler, The Creator & Kali Uchis")).toEqual(["Drake", "Tyler, The Creator", "Kali Uchis"]);
+  });
+
+  it("keeps duos whole, and only as whole words", () => {
+    expect(splitArtists("Wisin & Yandel")).toEqual(["Wisin & Yandel"]);
+    expect(splitArtists("Zion y Lennox")).toEqual(["Zion y Lennox"]);
+    expect(splitArtists("Chase & Status ft Kano")).toEqual(["Chase & Status", "Kano"]);
+    expect(splitArtists("Bad Bunny & Wisin & Yandel")).toEqual(["Bad Bunny", "Wisin & Yandel"]);
+    expect(splitArtists("Michase & Status")).toEqual(["Michase", "Status"]); // inside a longer word it is not the duo
   });
 
   it("lists each artist once, and none for an empty or unknown credit", () => {

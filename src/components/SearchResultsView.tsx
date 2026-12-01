@@ -7,7 +7,7 @@ import { searchArtists, searchPlaylists, searchTracksWithGenres } from "@/lib/se
 import { artistEntries, pickTopResult, songsLedByArtist, type ArtistEntry, type TopResult } from "@/lib/searchResults";
 import { PlaylistCover } from "@/components/PlaylistCover";
 import { SongActionsSheet } from "@/components/SongActionsSheet";
-import { PlayIcon } from "@/components/Icons";
+import { PlayIcon, StarIcon } from "@/components/Icons";
 import { Button, Carousel, Chip, ChipRow, CoverArt, IconButton, MediaCard, SectionHeader, Text, TrackRow } from "@/ui";
 import type { Playlist, Track } from "@/types/music";
 
@@ -59,7 +59,16 @@ function SongRows({ tracks, playlist, onMore }: { tracks: Track[]; playlist: Tra
           durationSec={track.durationSec}
           active={currentTrackId === track.id}
           onPlay={() => playTrackList(playlist, Math.max(0, playlist.indexOf(track)))}
-          trailing={<MoreButton title={track.title} onOpen={() => onMore(track)} />}
+          trailing={
+            <>
+              {track.playPreference === "must" && (
+                <span className="text-accent-yellow" title="Must-Play" role="img" aria-label="Must-Play">
+                  <StarIcon size={14} filled />
+                </span>
+              )}
+              <MoreButton title={track.title} onOpen={() => onMore(track)} />
+            </>
+          }
         />
       ))}
     </div>
@@ -200,14 +209,15 @@ export function SearchResultsView({ query }: { query: string }) {
   const playlists = useStore((s) => s.playlists);
 
   const [tab, setTab] = useState<Tab>("all");
-  const [artist, setArtist] = useState<ArtistEntry | null>(null);
+  // The artist whose songs are showing, by name: the entry itself is looked up in the current library each render, so it never shows songs that have gone.
+  const [artistName, setArtistName] = useState<string | null>(null);
   const [moreFor, setMoreFor] = useState<Track | null>(null);
   // A new search starts from the top again (state adjusted while rendering, keyed on the query).
   const [forQuery, setForQuery] = useState(query);
   if (forQuery !== query) {
     setForQuery(query);
     setTab("all");
-    setArtist(null);
+    setArtistName(null);
   }
 
   const rankedSongs = useMemo(() => searchTracksWithGenres(library, query).map((h) => h.item), [library, query]);
@@ -217,6 +227,8 @@ export function SearchResultsView({ query }: { query: string }) {
   const top = useMemo(() => pickTopResult(query, { artists, playlists: matchedPlaylists, songs: rankedSongs }), [query, artists, matchedPlaylists, rankedSongs]);
   // When the search names an artist, their songs come first.
   const songs = useMemo(() => (top?.kind === "artist" ? songsLedByArtist(rankedSongs, top.artist) : rankedSongs), [top, rankedSongs]);
+  const artist = useMemo(() => (artistName == null ? null : (artistIndex.find((a) => a.name === artistName) ?? null)), [artistIndex, artistName]);
+  const setArtist = (entry: ArtistEntry | null) => setArtistName(entry ? entry.name : null);
   const nothing = libraryLoaded && songs.length === 0 && artists.length === 0 && matchedPlaylists.length === 0;
 
   const chooseTab = (next: Tab) => {
@@ -226,6 +238,7 @@ export function SearchResultsView({ query }: { query: string }) {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 sm:p-6" aria-label="Search results">
+      <h1 className="sr-only">Results for &ldquo;{query}&rdquo;</h1>
       <div className="sticky top-0 z-10 -mx-4 bg-background/95 px-4 backdrop-blur sm:-mx-6 sm:px-6">
         <ChipRow label="Filter the results">
           {TABS.map((t) => (

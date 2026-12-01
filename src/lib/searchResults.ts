@@ -23,7 +23,35 @@ const WHOLE_NAMES = [
   "kool & the gang",
   "brooks & dunn",
   "the mamas & the papas",
+  "wisin & yandel",
+  "wisin y yandel",
+  "zion & lennox",
+  "zion y lennox",
+  "jowell & randy",
+  "alexis & fido",
+  "alexis y fido",
+  "baby rasta & gringo",
+  "baby rasta y gringo",
+  "chase & status",
+  "chase and status",
+  "above & beyond",
+  "years & years",
+  "dimitri vegas & like mike",
+  "tegan and sara",
+  "ashford & simpson",
+  "sam & dave",
+  "peaches & herb",
+  "big & rich",
+  "marcus & martinus",
 ];
+
+/** Whether the name at `at` in `text` stands as whole words (not in the middle of a longer word). */
+function isWholeAt(text: string, at: number, length: number): boolean {
+  const letter = /[\p{L}\p{N}]/u;
+  const before = at > 0 ? text[at - 1] : "";
+  const after = at + length < text.length ? text[at + length] : "";
+  return !(before && letter.test(before)) && !(after && letter.test(after));
+}
 
 /** What separates the artists of a credit: "ft", "feat", "featuring", "with", "vs", "x" and the Spanish "y" between words, "&", "and", and commas. */
 const SEPARATOR = /\s+(?:ft\.?|feat\.?|featuring|with|vs\.?|x|y)\s+|\s*&\s*|\s+and\s+|\s*,\s*/i;
@@ -36,7 +64,7 @@ export function splitArtists(credit: string): string[] {
   const lower = text.toLowerCase();
   // The names that are kept whole are cut out first; what lies between them is split at the separators.
   const spans = WHOLE_NAMES.map((name) => ({ at: lower.indexOf(name), length: name.length }))
-    .filter((span) => span.at >= 0)
+    .filter((span) => span.at >= 0 && isWholeAt(lower, span.at, span.length))
     .sort((a, b) => a.at - b.at);
   const parts: string[] = [];
   let position = 0;

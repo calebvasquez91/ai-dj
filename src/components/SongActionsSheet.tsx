@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useGenreClient } from "@/lib/genreClient";
 import { SEED_RADIO_ENABLED } from "@/lib/featureFlags";
-import { CoverArt, Sheet, Text } from "@/ui";
+import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
+import { confirmRemoveSongFromPlaylist } from "@/lib/confirmCopy";
+import { ConfirmSheet, CoverArt, Sheet, Text } from "@/ui";
 import type { Track } from "@/types/music";
 
 /** One line of the sheet: a full-width, 48px-tall button. */
@@ -21,6 +23,9 @@ function Action({ label, onClick, detail }: { label: string; onClick: () => void
   );
 }
 
+/** How long the confirmation ("Added to queue") shows before the sheet closes (ms). */
+const DONE_MS = 900;
+
 /**
  * What a song's "more" button opens, as in the music apps: a sheet from the bottom with the song at the top and the things to do with it, one to a line (add to the queue,
  * start a radio from it, add it to a playlist, mark it Must-Play, re-read its genre). It replaces the row of small icon buttons that squeezed the song's name on a phone.
@@ -32,14 +37,36 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   const playlists = useStore((s) => s.playlists);
   const createPlaylist = useStore((s) => s.createPlaylist);
   const addTrackToPlaylist = useStore((s) => s.addTrackToPlaylist);
+  const removeTrackFromPlaylist = useStore((s) => s.removeTrackFromPlaylist);
   const reclassify = useGenreClient((s) => s.reclassify);
+  const isAdmin = useIsAdmin();
+  // What was just done ("Added to queue"), shown for a moment before the sheet closes so the tap is seen to have worked.
+  const [done, setDone] = useState<string | null>(null);
+  const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (doneTimer.current) clearTimeout(doneTimer.current);
+    },
+    []
+  );
+  // The playlist this song is about to be taken out of (asks first; the song stays in the library).
+  const [removingFrom, setRemovingFrom] = useState<{ id: string; name: string } | null>(null);
   // Whether the list of playlists is showing instead of the actions (kept per song: a different song starts on the actions again).
   const [pickingFor, setPickingFor] = useState<string | null>(null);
   const picking = track != null && pickingFor === track.id;
 
   const close = () => {
+    if (doneTimer.current) clearTimeout(doneTimer.current);
+    setDone(null);
     setPickingFor(null);
     onClose();
+  };
+
+  /** Shows what was done, then closes the sheet. */
+  const finish = (message: string) => {
+    setDone(message);
+    if (doneTimer.current) clearTimeout(doneTimer.current);
+    doneTimer.current = setTimeout(close, DONE_MS);
   };
 
   return (
@@ -56,7 +83,11 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
             </div>
           </div>
 
-          {picking ? (
+          {done ? (
+            <p role="status" className="flex min-h-12 items-center gap-2 px-3 text-base font-semibold text-accent-teal">
+              <span aria-hidden="true">✓</span> {done}
+            </p>
+          ) : picking ? (
             <div className="flex flex-col">
               {playlists.length === 0 && <p className="px-3 py-2 text-sm text-muted">No playlists yet.</p>}
               {playlists.map((playlist) => {
@@ -65,10 +96,14 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
                   <Action
                     key={playlist.id}
                     label={playlist.name}
-                    detail={inPlaylist ? "✓ Added" : undefined}
+                    detail={inPlaylist ? "✓ In it · tap to remove" : undefined}
                     onClick={() => {
-                      if (!inPlaylist) addTrackToPlaylist(playlist.id, track);
-                      close();
+                      if (inPlaylist) {
+                        setRemovingFrom({ id: playlist.id, name: playlist.name });
+                        return;
+                      }
+                      addTrackToPlaylist(playlist.id, track);
+                      finish(`Added to ${playlist.name}`);
                     }}
                   />
                 );
@@ -77,8 +112,10 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
                 label="+ New playlist"
                 onClick={async () => {
                   const id = await createPlaylist();
-                  if (id) addTrackToPlaylist(id, track);
-                  close();
+                  if (id) {
+                    addTrackToPlaylist(id, track);
+                    finish("Added to your new playlist");
+                  } else close();
                 }}
               />
               <Action label="Back" onClick={() => setPickingFor(null)} />
@@ -89,7 +126,7 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
                 label="Add to queue"
                 onClick={() => {
                   enqueue(track);
-                  close();
+                  finish("Added to queue");
                 }}
               />
               {SEED_RADIO_ENABLED && (
@@ -98,7 +135,7 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
                   detail="songs that go with this one"
                   onClick={() => {
                     startRadio(track);
-                    close();
+                    finish("Starting radio");
                   }}
                 />
               )}
@@ -107,19 +144,42 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
                 label={track.playPreference === "must" ? "Clear Must-Play" : "Mark Must-Play"}
                 detail={track.playPreference === "must" ? "★ guaranteed in Shuffle Play" : "guaranteed in Shuffle Play"}
                 onClick={() => {
-                  setTrackPlayPreference(track.id, track.playPreference === "must" ? undefined : "must");
-                  close();
+                  const clearing = track.playPreference === "must";
+                  setTrackPlayPreference(track.id, clearing ? undefined : "must");
+                  finish(clearing ? "Must-Play cleared" : "Marked Must-Play");
                 }}
               />
+              {isAdmin && (
+                <Action
+                  label={track.playPreference === "do-not" ? "Clear Do-Not-Play" : "Mark Do-Not-Play"}
+                  detail="excluded from Shuffle Play"
+                  onClick={() => {
+                    const clearing = track.playPreference === "do-not";
+                    setTrackPlayPreference(track.id, clearing ? undefined : "do-not");
+                    finish(clearing ? "Do-Not-Play cleared" : "Marked Do-Not-Play");
+                  }}
+                />
+              )}
               <Action
                 label="Re-classify genre"
                 onClick={() => {
                   void reclassify({ trackIds: [track.id] });
-                  close();
+                  finish("Re-reading the genre");
                 }}
               />
             </div>
           )}
+          <ConfirmSheet
+            copy={removingFrom ? confirmRemoveSongFromPlaylist(track.title, removingFrom.name) : null}
+            onCancel={() => setRemovingFrom(null)}
+            onConfirm={() => {
+              const target = removingFrom;
+              setRemovingFrom(null);
+              if (!target) return;
+              removeTrackFromPlaylist(target.id, track.id);
+              finish(`Removed from ${target.name}`);
+            }}
+          />
         </div>
       )}
     </Sheet>
