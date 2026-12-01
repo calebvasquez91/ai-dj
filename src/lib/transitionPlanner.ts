@@ -305,7 +305,8 @@ export function describeGenrePlan(plan: Pick<GenreTransitionPlan, "style" | "too
   const toolNames: Record<TransitionTool, string> = { scratch: "scratch", stutter: "stutter", roll: "roll", eq: "EQ", echo: "echo-out", instrumentalBridge: "instrumental bridge" };
   const tools = plan.tools.filter((t) => STYLE_TOOL[plan.style] !== t).map((t) => toolNames[t]);
   const withTools = tools.length > 0 ? ` with ${tools.join(" and ")}` : "";
-  // The engine holds an automatic blend to two bars (3 to 6 s), whatever length the style names, so say so rather than promise 16 to 32 bars.
-  const heldToTwoBars = plan.style === "long-blend" || plan.style === "medium-blend" ? " (played as a two-bar blend)" : "";
+  // The engine holds the overlap of an automatic blend to two bars (3 to 6 s), whatever length the style names, so say so rather than promise 16 to 32 bars. (With Song Sync on the tempo morph comes first, and a
+  // Crossfade length the person set is theirs, so this says what the overlap is held to, not how long the whole mix takes.)
+  const heldToTwoBars = plan.style === "long-blend" || plan.style === "medium-blend" ? " (the overlap is held to two bars)" : "";
   return `${plan.genrePair.a} to ${plan.genrePair.b}: ${plan.style}${heldToTwoBars}${withTools}. Reason: ${plan.reason}.`;
 }

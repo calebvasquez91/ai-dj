@@ -45,7 +45,7 @@ import {
   type AmbientDuckState,
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
-import { ANALYSIS_JOB_TIMEOUT_MS, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
+import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
@@ -4369,7 +4369,7 @@ export function DualDeckStage() {
       // Both songs must have been analysed before the pair is judged: until then getAnalysis() hands back the empty
       // fallback (no trusted tempo), which would read as "nothing to morph" and, being remembered per pair, rule the
       // morph out for good before the next song's tempo had even been read.
-      const analysesReadyForSync = state.trackAnalysis[track.id] != null && state.trackAnalysis[nextTrack.id] != null;
+      const analysesReadyForSync = analysesStored(state.trackAnalysis, [track.id, nextTrack.id]);
       if (SONG_SYNC_ENABLED && state.songSyncAuto && analysesReadyForSync && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
         const pair = `${track.id}>${nextTrack.id}`;
         if (songSyncTriedRef.current !== pair) {
@@ -4408,6 +4408,7 @@ export function DualDeckStage() {
       // for the whole planned overlap to actually fit before the file ends.
       if (
         state.mashupEnabled &&
+        analysesReadyForSync && // the plan is made once per pair and remembered, so not from the empty fallback of a song not yet read
         nextTrack.source === "local" &&
         !mashupRef.current &&
         !mashupStartingRef.current &&
