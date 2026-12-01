@@ -263,6 +263,9 @@ export function searchTracksWithGenres(tracks: readonly Track[], query: string):
 
 export const searchPlaylists = createSearcher<Playlist>((p) => [{ text: p.name, weight: TITLE_WEIGHT }]);
 
+/** An artist and the songs they are on (src/lib/searchResults.ts builds these), searched by name. */
+export const searchArtists = createSearcher<{ name: string; tracks: Track[] }>((a) => [{ text: a.name, weight: TITLE_WEIGHT }]);
+
 export const searchFx = createSearcher<FxSound>((fx) => [
   { text: fx.name, weight: TITLE_WEIGHT },
   ...fx.tags.map((tag) => ({ text: tag, weight: TAG_WEIGHT })),
