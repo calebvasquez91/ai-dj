@@ -73,6 +73,52 @@ export function equalPowerCurves(steps = 64): { outCurve: Float32Array; inCurve:
   return { outCurve, inCurve };
 }
 
+/** The most bars two songs may both be audible in an ordinary transition. */
+export const MAX_OVERLAP_BARS = 2;
+/** And the most seconds, whatever the tempo: at a slow tempo two bars is long. */
+export const MAX_OVERLAP_SEC = 6;
+
+/** How many seconds two songs may both be audible in an ordinary transition at this tempo: MAX_OVERLAP_BARS bars, held between MIN_CROSSFADE_SEC and MAX_OVERLAP_SEC. */
+export function overlapSecFor(bpm: number): number {
+  const tempo = bpm > 0 ? bpm : 120;
+  return clamp((MAX_OVERLAP_BARS * 4 * 60) / tempo, MIN_CROSSFADE_SEC, MAX_OVERLAP_SEC);
+}
+
+/**
+ * The volumes of a hand-over `progress` of the way through (0 to 1) in which the first song goes out faster than the second comes in: the first is under 0.2 only once the second is above 0.9, and silent at
+ * the end. The second song rises as an equal-power fade does; the first follows cos^1.5, which keeps the combined loudness within about 1 dB (a plain equal-power fade leaves the first song above 0.2 for
+ * three quarters of the hand-over, which is the long overlap the DJ was too slow to end).
+ */
+export function quickOutGains(progress: number): { outGain: number; inGain: number } {
+  const p = Math.min(1, Math.max(0, progress));
+  const angle = (p * Math.PI) / 2;
+  return { outGain: Math.cos(angle) ** 1.5, inGain: Math.sin(angle) };
+}
+
+/**
+ * The gain curves of an ordinary transition whose window is `windowSec` seconds: the first song plays on alone, then the two are handed over in the last `overlapSec` (quickOutGains), so both songs are
+ * audible for no more than `overlapSec` however long the window is (a window shorter than that is all hand-over). The second song is silent until the hand-over starts. The window itself, and what the
+ * engine schedules from it (the effect, the incoming entry, the end of the mix), are unchanged.
+ */
+export function overlapCurves(windowSec: number, overlapSec: number, steps?: number): { outCurve: Float32Array; inCurve: Float32Array } {
+  const n = steps ?? Math.min(720, Math.max(64, Math.round(windowSec * 24)));
+  const outCurve = new Float32Array(n);
+  const inCurve = new Float32Array(n);
+  const startP = windowSec > overlapSec && windowSec > 0 ? 1 - overlapSec / windowSec : 0;
+  for (let i = 0; i < n; i++) {
+    const p = i / (n - 1);
+    if (p < startP) {
+      outCurve[i] = 1;
+      inCurve[i] = 0;
+    } else {
+      const { outGain, inGain } = quickOutGains(startP >= 1 ? 1 : (p - startP) / (1 - startP));
+      outCurve[i] = outGain;
+      inCurve[i] = inGain;
+    }
+  }
+  return { outCurve, inCurve };
+}
+
 // bestTempoRatio lives in tempoRatio.ts (a leaf the analysis worker can import); re-exported so callers are unchanged.
 export { bestTempoRatio };
 

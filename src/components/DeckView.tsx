@@ -774,7 +774,7 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
                     ? ` (${syncReport.trackA_energyAtMixOut.toFixed(2)} → ${syncReport.trackB_energyAtMixIn.toFixed(2)})`
                     : ""}
                   {" · "}
-                  {songSyncPreview ? "4-bar crossfade after the morph" : `Crossfade ${Math.round(syncReport.crossfadeDurationMs / 1000)}s`}
+                  {songSyncPreview ? "2-bar crossfade after the morph" : `Crossfade ${Math.round(syncReport.crossfadeDurationMs / 1000)}s`}
                   {STEM_FEATURES_ENABLED && (
                     <>
                       {" · "}Stem hand-over {syncReport.stemSwapAvailable ? "ready" : "needs both tracks' stems"}

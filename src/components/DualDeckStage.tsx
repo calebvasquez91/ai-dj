@@ -10,7 +10,8 @@ import {
   TRACK_FADE_OUT_SEC,
   bestTempoRatio,
   brakeGainCurves,
-  equalPowerCurves,
+  overlapCurves,
+  overlapSecFor,
   isTempoRampEligible,
   MIN_TEMPO_CONFIDENCE_FOR_TRUST,
   mashupGainCurves,
@@ -2120,7 +2121,7 @@ export function DualDeckStage() {
             ? spinUpGainCurves()
             : plan.effect === "stutter-gate" || plan.effect === "scratch-chirp"
               ? stutterGateCurves()
-              : equalPowerCurves();
+              : overlapCurves(plan.windowSec, overlapSecFor(getAnalysis(useStore.getState().currentTrack?.id ?? "").bpm)); // both songs audible for at most two bars: the first goes out before the second is full
       fromNodes.gain.gain.cancelScheduledValues(now);
       toNodes.gain.gain.cancelScheduledValues(now);
       fromNodes.gain.gain.setValueCurveAtTime(outCurve, now, plan.windowSec);

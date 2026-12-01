@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_ACTIVE_PLAY_SEC,
+  MAX_OVERLAP_SEC,
+  MIN_CROSSFADE_SEC,
   brakeGainCurves,
   camelotCompatibility,
   chooseTransition,
   chooseTransitionWithBreakdown,
   mashupGainCurves,
+  overlapCurves,
+  overlapSecFor,
   planTransition,
+  quickOutGains,
   spinUpGainCurves,
   stutterGateCurves,
 } from "./mix-engine";
@@ -961,5 +966,87 @@ describe("chooseTransition — vocal stem bonus", () => {
     });
     expect(plan.transitionId).toBe("vocal-layering");
     expect(plan.shortWhy).toMatch(/vocal/i);
+  });
+});
+
+describe("how long two songs may overlap (the first song must be out soon after the second is in)", () => {
+  it("overlapSecFor is two bars, held between the shortest crossfade and 6 s", () => {
+    expect(overlapSecFor(120)).toBeCloseTo(4); // two bars at 120 BPM
+    expect(overlapSecFor(90)).toBeCloseTo(5.33, 1);
+    expect(overlapSecFor(60)).toBe(MAX_OVERLAP_SEC); // a slow tempo: two bars would be 8 s
+    expect(overlapSecFor(200)).toBe(MIN_CROSSFADE_SEC); // a fast one: 2.4 s would be shorter than any crossfade
+    expect(overlapSecFor(0)).toBeCloseTo(4); // no tempo: the 120 BPM default
+    expect(overlapSecFor(NaN)).toBeCloseTo(4);
+  });
+
+  it("quickOutGains: the first song is under 0.2 only once the second is above 0.9, silent at the end, and the loudness stays even", () => {
+    expect(quickOutGains(0)).toEqual({ outGain: 1, inGain: 0 });
+    expect(quickOutGains(1).outGain).toBeCloseTo(0);
+    expect(quickOutGains(1).inGain).toBeCloseTo(1);
+    let firstUnder: number | null = null;
+    for (let i = 0; i <= 200; i++) {
+      const { outGain, inGain } = quickOutGains(i / 200);
+      if (firstUnder === null && outGain < 0.2) firstUnder = inGain;
+      const power = outGain ** 2 + inGain ** 2;
+      expect(power).toBeGreaterThan(0.7); // never more than about 1.5 dB under the loudness of one song
+      expect(power).toBeLessThan(1.05);
+    }
+    expect(firstUnder).toBeGreaterThan(0.9);
+  });
+
+  it("quickOutGains clamps its input", () => {
+    expect(quickOutGains(-3)).toEqual({ outGain: 1, inGain: 0 });
+    expect(quickOutGains(7).outGain).toBeCloseTo(0);
+  });
+
+  it("overlapCurves holds the first song alone, then hands over in the last overlapSec: both audible for no longer than that", () => {
+    const windowSec = 24; // a long blend
+    const overlapSec = 4;
+    const { outCurve, inCurve } = overlapCurves(windowSec, overlapSec);
+    const secondsPerPoint = windowSec / (outCurve.length - 1);
+    const bothAudible = outCurve.filter((v, i) => v > 0.02 && inCurve[i] > 0.02).length * secondsPerPoint;
+    expect(bothAudible).toBeLessThanOrEqual(overlapSec + 2 * secondsPerPoint);
+    expect(bothAudible).toBeGreaterThan(overlapSec * 0.8);
+    // the first 20 s: the first song at full volume, the second silent
+    const aloneUntil = Math.floor((16 / windowSec) * (outCurve.length - 1));
+    for (let i = 0; i < aloneUntil; i++) {
+      expect(outCurve[i]).toBe(1);
+      expect(inCurve[i]).toBe(0);
+    }
+    expect(outCurve[0]).toBe(1);
+    expect(inCurve[0]).toBe(0);
+    expect(outCurve[outCurve.length - 1]).toBeCloseTo(0);
+    expect(inCurve[inCurve.length - 1]).toBeCloseTo(1);
+  });
+
+  it("overlapCurves: the first song never rises and the second never falls, and the first is under 0.2 only once the second is above 0.9", () => {
+    const { outCurve, inCurve } = overlapCurves(16, 4);
+    for (let i = 1; i < outCurve.length; i++) {
+      expect(outCurve[i]).toBeLessThanOrEqual(outCurve[i - 1] + 1e-6);
+      expect(inCurve[i]).toBeGreaterThanOrEqual(inCurve[i - 1] - 1e-6);
+    }
+    const firstUnder = outCurve.findIndex((v) => v < 0.2);
+    expect(inCurve[firstUnder]).toBeGreaterThan(0.85);
+  });
+
+  it("a window no longer than the overlap is all hand-over, from the first point to the last", () => {
+    const { outCurve, inCurve } = overlapCurves(3, 4);
+    expect(outCurve[0]).toBe(1);
+    expect(inCurve[0]).toBe(0);
+    expect(outCurve[1]).toBeLessThan(1); // it starts handing over at once
+    expect(inCurve[1]).toBeGreaterThan(0);
+    expect(outCurve[outCurve.length - 1]).toBeCloseTo(0);
+    expect(inCurve[inCurve.length - 1]).toBeCloseTo(1);
+  });
+
+  it("every ordinary blend the planner makes has both songs audible for at most overlapSecFor of its window", () => {
+    for (const bpm of [70, 95, 120, 128, 150]) {
+      const a = makeAnalysis({ bpm, bpmConfidence: 0.9 });
+      const plan = planTransition({ current: { track: makeTrack("a", 240), analysis: a }, next: { track: makeTrack("b", 240), analysis: a }, djMode: "auto", quantize: true });
+      const { outCurve, inCurve } = overlapCurves(plan.windowSec, overlapSecFor(bpm));
+      const secondsPerPoint = plan.windowSec / (outCurve.length - 1);
+      const bothAudible = outCurve.filter((v, i) => v > 0.02 && inCurve[i] > 0.02).length * secondsPerPoint;
+      expect(bothAudible, `${bpm} BPM, ${plan.transitionId}, window ${plan.windowSec.toFixed(1)} s`).toBeLessThanOrEqual(overlapSecFor(bpm) + 2 * secondsPerPoint);
+    }
   });
 });
