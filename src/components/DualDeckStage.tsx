@@ -10,8 +10,9 @@ import {
   TRACK_FADE_OUT_SEC,
   bestTempoRatio,
   brakeGainCurves,
-  overlapCurves,
-  overlapSecFor,
+  MAX_OVERLAP_SEC,
+  equalPowerCurves,
+  quickOutCurves,
   isTempoRampEligible,
   MIN_TEMPO_CONFIDENCE_FOR_TRUST,
   mashupGainCurves,
@@ -257,7 +258,7 @@ const AMBIENT_RESUME_SETTLE_MS = 1500;
  * A Song Sync morph in progress. The playing track's own <audio> element is swapped, on one of its bar lines, for a
  * SoundTouchJS voice (real tempo/pitch control, unlike playbackRate), whose tempo and pitch are walked, bar by bar,
  * onto the incoming track's. The incoming track pre-rolls silently on the idle deck and is nudged into phase; then a
- * four-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
+ * two-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
  */
 interface ActiveSongSync {
   fromDeckId: DeckId;
@@ -2121,7 +2122,9 @@ export function DualDeckStage() {
             ? spinUpGainCurves()
             : plan.effect === "stutter-gate" || plan.effect === "scratch-chirp"
               ? stutterGateCurves()
-              : overlapCurves(plan.windowSec, overlapSecFor(getAnalysis(useStore.getState().currentTrack?.id ?? "").bpm)); // both songs audible for at most two bars: the first goes out before the second is full
+              : plan.handOver === "quick-out"
+                ? quickOutCurves() // a plain overlap, held to two bars by the plan: the first song goes out before the second is full
+                : equalPowerCurves();
       fromNodes.gain.gain.cancelScheduledValues(now);
       toNodes.gain.gain.cancelScheduledValues(now);
       fromNodes.gain.gain.setValueCurveAtTime(outCurve, now, plan.windowSec);
@@ -2816,7 +2819,7 @@ export function DualDeckStage() {
      * DJ confirms or overrides the plan while the playing track's buffer decodes; then, on the playing track's next
      * bar line, its <audio> element is swapped for a SoundTouchJS voice whose tempo and pitch are walked, bar by bar,
      * onto the incoming track's (songSyncTick), the incoming track is pre-rolled silently and nudged into phase, and a
-     * plain four-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
+     * plain two-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
      * when there was no morph to do (no plan, stale, nothing decoded, no room): the caller then uses the ordinary
      * transition.
      */
@@ -3059,21 +3062,25 @@ export function DualDeckStage() {
       s.bStarted = true;
     }
 
-    /** Schedules the four-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. */
+    /**
+     * Schedules the two-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. At a slow tempo two bars
+     * is longer than MAX_OVERLAP_SEC, so the hand-over starts late (the first song plays on alone) and still ends where the crossfade ends.
+     */
     function scheduleSongSyncCrossfade(s: ActiveSongSync, nowMs: number) {
       const ctx = audioCtxRef.current;
       const toNodes = deckNodesRef.current[s.toDeckId];
       if (!ctx || !toNodes || s.tXfWallMs == null) return;
       const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / s.plan.bpmTo;
+      const handOverSec = Math.min(crossfadeSec, MAX_OVERLAP_SEC);
       const delaySec = Math.max(0.01, (s.tXfWallMs - nowMs) / 1000);
-      const t0 = ctx.currentTime + delaySec;
+      const t0 = ctx.currentTime + delaySec + (crossfadeSec - handOverSec);
       const curves = songSyncCrossfadeCurves();
       s.voiceGain.gain.cancelScheduledValues(ctx.currentTime);
       s.voiceGain.gain.setValueAtTime(1, ctx.currentTime);
-      s.voiceGain.gain.setValueCurveAtTime(curves.a, t0, crossfadeSec);
+      s.voiceGain.gain.setValueCurveAtTime(curves.a, t0, handOverSec);
       toNodes.gain.gain.cancelScheduledValues(ctx.currentTime);
       toNodes.gain.gain.setValueAtTime(0, ctx.currentTime);
-      toNodes.gain.gain.setValueCurveAtTime(curves.b, t0, crossfadeSec);
+      toNodes.gain.gain.setValueCurveAtTime(curves.b, t0, handOverSec);
       s.crossfadeScheduled = true;
       s.crossfadeStartMs = nowMs + delaySec * 1000;
       s.crossfadeEndMs = s.crossfadeStartMs + crossfadeSec * 1000;

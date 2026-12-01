@@ -1,6 +1,6 @@
 /**
  * Song Sync Mode — "Track A morphs into Track B". The playing track's tempo and pitch bend, bar by bar, until they
- * match the incoming track's; only then does a plain four-bar crossfade hand over. No effects, loops or ambient layers
+ * match the incoming track's; only then does a plain two-bar crossfade hand over. No effects, loops or ambient layers
  * are involved (see TRANSITION_FX_ENABLED in syncEngine.ts): just the two songs.
  *
  * Everything here is pure: the plan (how long, how far, which way), the ramps, the crossfade volumes, the rule that

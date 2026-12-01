@@ -95,29 +95,24 @@ export function quickOutGains(progress: number): { outGain: number; inGain: numb
   return { outGain: Math.cos(angle) ** 1.5, inGain: Math.sin(angle) };
 }
 
-/**
- * The gain curves of an ordinary transition whose window is `windowSec` seconds: the first song plays on alone, then the two are handed over in the last `overlapSec` (quickOutGains), so both songs are
- * audible for no more than `overlapSec` however long the window is (a window shorter than that is all hand-over). The second song is silent until the hand-over starts. The window itself, and what the
- * engine schedules from it (the effect, the incoming entry, the end of the mix), are unchanged.
- */
-export function overlapCurves(windowSec: number, overlapSec: number, steps?: number): { outCurve: Float32Array; inCurve: Float32Array } {
-  const n = steps ?? Math.min(720, Math.max(64, Math.round(windowSec * 24)));
-  const outCurve = new Float32Array(n);
-  const inCurve = new Float32Array(n);
-  const startP = windowSec > overlapSec && windowSec > 0 ? 1 - overlapSec / windowSec : 0;
-  for (let i = 0; i < n; i++) {
-    const p = i / (n - 1);
-    if (p < startP) {
-      outCurve[i] = 1;
-      inCurve[i] = 0;
-    } else {
-      const { outGain, inGain } = quickOutGains(startP >= 1 ? 1 : (p - startP) / (1 - startP));
-      outCurve[i] = outGain;
-      inCurve[i] = inGain;
-    }
+/** The curves of a whole transition window handed over by quickOutGains: the first song goes out faster than the second comes in, from the first point to the last. */
+export function quickOutCurves(steps = 64): { outCurve: Float32Array; inCurve: Float32Array } {
+  const outCurve = new Float32Array(steps);
+  const inCurve = new Float32Array(steps);
+  for (let i = 0; i < steps; i++) {
+    const { outGain, inGain } = quickOutGains(i / (steps - 1));
+    outCurve[i] = outGain;
+    inCurve[i] = inGain;
   }
   return { outCurve, inCurve };
 }
+
+/**
+ * The categories whose window is a plain two-song overlap, so the window itself is held to overlapSecFor (two bars, 3 to 6 s): the first song fades out and the second in over it, and the effect and the
+ * incoming entry are scheduled from that window, so both stay where they are meant to be (the second song is heard from its planned entry; an EQ or filter move happens while both songs play). The others
+ * keep the window their technique defines: a riser, a drop swap, a tempo ramp or a reverse are long on purpose, and a brake, a spin-up, a scratch or a cut are short already.
+ */
+export const QUICK_OUT_CATEGORIES: ReadonlySet<TransitionCategory> = new Set<TransitionCategory>(["blend", "eq-filter", "eq-kill", "reverb", "effects", "digital", "vocal"]);
 
 // bestTempoRatio lives in tempoRatio.ts (a leaf the analysis worker can import); re-exported so callers are unchanged.
 export { bestTempoRatio };
@@ -658,6 +653,8 @@ export interface TransitionPlan {
   category: TransitionCategory;
   windowSec: number;
   windowBeats: number;
+  /** How the two songs' volumes cross over the window: "quick-out" for a plain overlap held to two bars (quickOutCurves), "equal-power" for everything else (equalPowerCurves, or the technique's own curves). */
+  handOver: "equal-power" | "quick-out";
   incomingEntryOffsetSec: number;
   tempoSync: boolean;
   tempoRatioStart: number; // incoming deck's playbackRate at transition start (1 = no adjustment)
@@ -941,10 +938,13 @@ export function planTransition({
   const windowBeats = windowBeatsForTransition(transition, tempoSync, bpmDelta);
   const effectiveBpm = current.analysis.bpm > 0 ? current.analysis.bpm : 120;
   const minWindowSec = MIN_WINDOW_SEC_BY_CATEGORY[transition.category];
-  const windowSec =
+  // A plain overlap is held to two bars (overlapSecFor), unless the person chose the crossfade length: their setting means what it says.
+  const quickOut = overrideSec == null && QUICK_OUT_CATEGORIES.has(transition.category) && transition.id !== "acapella-mashup";
+  const plainWindowSec =
     overrideSec != null
       ? clamp(overrideSec, MIN_CROSSFADE_SEC, MAX_CROSSFADE_SEC)
       : clamp((windowBeats * 60) / effectiveBpm, minWindowSec, MAX_CROSSFADE_SEC);
+  const windowSec = quickOut ? Math.max(minWindowSec, Math.min(plainWindowSec, overlapSecFor(effectiveBpm))) : plainWindowSec;
 
   // A Tempo Ramp deliberately bridges a wider gap than normal tempoSync
   // allows, gradually, across its unusually long window — everything else
@@ -1022,7 +1022,8 @@ export function planTransition({
     transitionId: transition.id,
     category: transition.category,
     windowSec,
-    windowBeats,
+    windowBeats: quickOut ? (windowSec * effectiveBpm) / 60 : windowBeats,
+    handOver: quickOut ? "quick-out" : "equal-power",
     incomingEntryOffsetSec,
     tempoSync,
     tempoRatioStart,
@@ -1039,6 +1040,7 @@ export function planSimpleFade(windowSec = AUTO_DJ_OFF_FADE_SEC): TransitionPlan
     category: "cut",
     windowSec: clamp(windowSec, 1, MAX_CROSSFADE_SEC),
     windowBeats: 0,
+    handOver: "equal-power",
     incomingEntryOffsetSec: 0,
     tempoSync: false,
     tempoRatioStart: 1,

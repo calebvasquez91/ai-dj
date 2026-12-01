@@ -8,7 +8,8 @@ import {
   chooseTransition,
   chooseTransitionWithBreakdown,
   mashupGainCurves,
-  overlapCurves,
+  QUICK_OUT_CATEGORIES,
+  quickOutCurves,
   overlapSecFor,
   planTransition,
   quickOutGains,
@@ -999,28 +1000,12 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(quickOutGains(7).outGain).toBeCloseTo(0);
   });
 
-  it("overlapCurves holds the first song alone, then hands over in the last overlapSec: both audible for no longer than that", () => {
-    const windowSec = 24; // a long blend
-    const overlapSec = 4;
-    const { outCurve, inCurve } = overlapCurves(windowSec, overlapSec);
-    const secondsPerPoint = windowSec / (outCurve.length - 1);
-    const bothAudible = outCurve.filter((v, i) => v > 0.02 && inCurve[i] > 0.02).length * secondsPerPoint;
-    expect(bothAudible).toBeLessThanOrEqual(overlapSec + 2 * secondsPerPoint);
-    expect(bothAudible).toBeGreaterThan(overlapSec * 0.8);
-    // the first 20 s: the first song at full volume, the second silent
-    const aloneUntil = Math.floor((16 / windowSec) * (outCurve.length - 1));
-    for (let i = 0; i < aloneUntil; i++) {
-      expect(outCurve[i]).toBe(1);
-      expect(inCurve[i]).toBe(0);
-    }
+  it("quickOutCurves runs the whole window as one hand-over: the first song never rises, the second never falls, the first is under 0.2 only once the second is above 0.9", () => {
+    const { outCurve, inCurve } = quickOutCurves();
     expect(outCurve[0]).toBe(1);
     expect(inCurve[0]).toBe(0);
     expect(outCurve[outCurve.length - 1]).toBeCloseTo(0);
     expect(inCurve[inCurve.length - 1]).toBeCloseTo(1);
-  });
-
-  it("overlapCurves: the first song never rises and the second never falls, and the first is under 0.2 only once the second is above 0.9", () => {
-    const { outCurve, inCurve } = overlapCurves(16, 4);
     for (let i = 1; i < outCurve.length; i++) {
       expect(outCurve[i]).toBeLessThanOrEqual(outCurve[i - 1] + 1e-6);
       expect(inCurve[i]).toBeGreaterThanOrEqual(inCurve[i - 1] - 1e-6);
@@ -1029,24 +1014,51 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(inCurve[firstUnder]).toBeGreaterThan(0.85);
   });
 
-  it("a window no longer than the overlap is all hand-over, from the first point to the last", () => {
-    const { outCurve, inCurve } = overlapCurves(3, 4);
-    expect(outCurve[0]).toBe(1);
-    expect(inCurve[0]).toBe(0);
-    expect(outCurve[1]).toBeLessThan(1); // it starts handing over at once
-    expect(inCurve[1]).toBeGreaterThan(0);
-    expect(outCurve[outCurve.length - 1]).toBeCloseTo(0);
-    expect(inCurve[inCurve.length - 1]).toBeCloseTo(1);
+  const forced = (id: string, bpm: number, overrideSec?: number) => {
+    const a = makeAnalysis({ bpm, bpmConfidence: 0.9 });
+    return planTransition({
+      current: { track: makeTrack("a", 240), analysis: a },
+      next: { track: makeTrack("b", 240), analysis: a },
+      forceTransitionId: id,
+      overrideSec,
+      djMode: "auto",
+      quantize: true,
+    });
+  };
+
+  it("every plain-overlap transition has a window of at most two bars (3 to 6 s) and the quick-out hand-over", () => {
+    const ids = transitions.filter((t) => QUICK_OUT_CATEGORIES.has(t.category) && t.id !== "acapella-mashup").map((t) => t.id);
+    expect(ids.length).toBeGreaterThan(5);
+    let checked = 0;
+    for (const bpm of [70, 95, 120, 128, 150]) {
+      for (const id of ids) {
+        const plan = forced(id, bpm);
+        if (plan.transitionId !== id) continue; // the engine refused this pin for this pair (it keeps its own rules)
+        checked++;
+        expect(plan.handOver, `${id} @ ${bpm}`).toBe("quick-out");
+        expect(plan.windowSec, `${id} @ ${bpm}`).toBeLessThanOrEqual(overlapSecFor(bpm) + 1e-9);
+        expect(plan.windowSec, `${id} @ ${bpm}`).toBeGreaterThanOrEqual(MIN_CROSSFADE_SEC);
+        expect(plan.windowSec).toBeLessThanOrEqual(MAX_OVERLAP_SEC);
+      }
+    }
+    expect(checked, "the pins were all refused, so nothing was checked").toBeGreaterThan(ids.length);
   });
 
-  it("every ordinary blend the planner makes has both songs audible for at most overlapSecFor of its window", () => {
-    for (const bpm of [70, 95, 120, 128, 150]) {
-      const a = makeAnalysis({ bpm, bpmConfidence: 0.9 });
-      const plan = planTransition({ current: { track: makeTrack("a", 240), analysis: a }, next: { track: makeTrack("b", 240), analysis: a }, djMode: "auto", quantize: true });
-      const { outCurve, inCurve } = overlapCurves(plan.windowSec, overlapSecFor(bpm));
-      const secondsPerPoint = plan.windowSec / (outCurve.length - 1);
-      const bothAudible = outCurve.filter((v, i) => v > 0.02 && inCurve[i] > 0.02).length * secondsPerPoint;
-      expect(bothAudible, `${bpm} BPM, ${plan.transitionId}, window ${plan.windowSec.toFixed(1)} s`).toBeLessThanOrEqual(overlapSecFor(bpm) + 2 * secondsPerPoint);
+  it("the long techniques keep their own window and the equal-power hand-over", () => {
+    let checked = 0;
+    for (const id of ["riser-uplift", "tempo-ramp-blend"]) {
+      const plan = forced(id, 128);
+      if (plan.transitionId !== id) continue;
+      checked++;
+      expect(plan.handOver, id).toBe("equal-power");
+      expect(plan.windowSec, id).toBeGreaterThan(MAX_OVERLAP_SEC);
     }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("the person's own crossfade length is honoured, not cut to two bars", () => {
+    const plan = forced("long-blend", 128, 20);
+    expect(plan.windowSec).toBeCloseTo(20);
+    expect(plan.handOver).toBe("equal-power");
   });
 });
