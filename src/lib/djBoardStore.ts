@@ -31,6 +31,8 @@ interface DjBoardState {
   prune: (knownIds: ReadonlySet<string>) => void;
   /** Puts an FX sound on the turntable disc (null: the built-in record). */
   setRecord: (fxId: string | null) => void;
+  /** Clears the board to how it started: every pad empty, the built-in record on the disc, and every sound the board is playing stopped. */
+  reset: () => void;
   /** Reported by the audio side: what is on the platter now and how the wanted record is loading. */
   setRecordStatus: (inUse: string | null, status: "ready" | "loading" | "failed") => void;
   triggerPad: (pad: number) => void;
@@ -98,6 +100,11 @@ export const useDjBoard = create<DjBoardState>((set, get) => {
       } catch {
         // not remembered this time
       }
+    },
+    reset: () => {
+      setPads(emptyPads());
+      get().setRecord(null);
+      set((s) => ({ stop: { seq: s.stop.seq + 1, pad: null } }));
     },
     triggerPad: (pad) => set((s) => ({ trigger: { seq: s.trigger.seq + 1, pad } })),
     previewFx: (fxId) => set((s) => ({ preview: { seq: s.preview.seq + 1, fxId } })),

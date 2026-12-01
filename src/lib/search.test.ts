@@ -9,6 +9,7 @@ import {
   normalizeWithMap,
   scoreToken,
   searchAll,
+  searchPanelShown,
   searchFx,
   searchPlaylists,
   searchTracks,
@@ -460,5 +461,37 @@ describe("suggestKeywords keeps the song keywords between calls", () => {
     // Daft Punk is on two songs (and one playlist in the first call): it still ranks first, and the second call is not skewed by the first
     expect(without[0]).toBe("Daft Punk");
     expect(suggestKeywords({ tracks, playlists: [], fx: [] }, "da")).toEqual(without);
+  });
+});
+
+describe("searchPanelShown", () => {
+  const base = { submitted: false, chosen: false, mounted: true, open: true, staysOpen: false, hasText: true, hasRecents: false };
+
+  it("shows the dropdown while the person is typing", () => {
+    expect(searchPanelShown(base)).toBe(true);
+  });
+
+  it("is down once a result was chosen, even on the phone's Search page where it otherwise stays up", () => {
+    expect(searchPanelShown({ ...base, chosen: true })).toBe(false);
+    expect(searchPanelShown({ ...base, chosen: true, open: false, staysOpen: true })).toBe(false);
+  });
+
+  it("is down once the search was submitted", () => {
+    expect(searchPanelShown({ ...base, submitted: true })).toBe(false);
+  });
+
+  it("stays up on the phone's Search page while text is in the box, open or not, until something is chosen", () => {
+    expect(searchPanelShown({ ...base, open: false, staysOpen: true })).toBe(true);
+    expect(searchPanelShown({ ...base, open: false, staysOpen: false })).toBe(false);
+  });
+
+  it("offers the earlier searches in an empty box that has focus, and nothing in an empty box that has not", () => {
+    expect(searchPanelShown({ ...base, hasText: false, hasRecents: true })).toBe(true);
+    expect(searchPanelShown({ ...base, hasText: false, hasRecents: true, open: false })).toBe(false);
+    expect(searchPanelShown({ ...base, hasText: false, hasRecents: false })).toBe(false);
+  });
+
+  it("shows nothing before the page is mounted", () => {
+    expect(searchPanelShown({ ...base, mounted: false })).toBe(false);
   });
 });
