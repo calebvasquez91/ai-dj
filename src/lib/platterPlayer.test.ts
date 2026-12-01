@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createPlatterPlayer, type PlatterAudioContext } from "./platterPlayer";
+import { CUT_FADE_SEC, createPlatterPlayer, type PlatterAudioContext } from "./platterPlayer";
 import { SECONDS_PER_TURN } from "./scratchPlatter";
 
 function fake() {
-  const sources: { buffer: { data: Float32Array }; rate: number; startedAt: number | null; stopped: boolean; end: () => void }[] = [];
+  const sources: { buffer: { data: Float32Array }; rate: number; startedAt: number | null; stopped: boolean; stopAt: number | null; fadedTo: number | null; end: () => void }[] = [];
+  const gainRamps: { to: number; at: number }[] = [];
   const now = 0;
   let suspended = false;
   let resumed = 0;
@@ -22,7 +23,18 @@ function fake() {
       const data = new Float32Array(length);
       return { data, getChannelData: () => data } as never;
     },
-    createGain: () => ({ gain: { value: 1 }, connect: () => undefined, disconnect: () => undefined }),
+    createGain: () => ({
+      gain: {
+        value: 1,
+        cancelScheduledValues: () => undefined,
+        setValueAtTime: () => undefined,
+        linearRampToValueAtTime: (to: number, at: number) => {
+          gainRamps.push({ to, at });
+        },
+      },
+      connect: () => undefined,
+      disconnect: () => undefined,
+    }),
     createBufferSource() {
       let ended: () => void = () => undefined;
       const s = {
@@ -30,6 +42,8 @@ function fake() {
         rate: 1,
         startedAt: null as number | null,
         stopped: false,
+        stopAt: null as number | null,
+        fadedTo: null as number | null,
         end: () => ended(),
       };
       sources.push(s);
@@ -53,8 +67,9 @@ function fake() {
         start: (when?: number) => {
           s.startedAt = when ?? 0;
         },
-        stop: () => {
+        stop: (when?: number) => {
           s.stopped = true;
+          s.stopAt = when ?? null;
         },
         addEventListener: (_t: "ended", l: () => void) => {
           ended = l;
@@ -77,6 +92,7 @@ function fake() {
   return {
     player,
     sources,
+    gainRamps,
     resumed: () => resumed,
     suspend: () => (suspended = true),
     runFrames: (n: number) => {
@@ -145,6 +161,42 @@ describe("the turntable disc's player", () => {
     expect(sources.filter((s) => s.stopped).length).toBeGreaterThan(0);
   });
 
+  it("adds up moves too short to play on their own and plays them as one at the true speed, instead of overlapping slow grains", () => {
+    const { player, sources } = fake();
+    player.setRecord(record(), 1000);
+    // a fast pointer: 1 ms apart, each move a thousandth of a turn
+    const step = (Math.PI * 2) / 1000;
+    for (let i = 0; i < 4; i++) player.spin(step, 0.001);
+    expect(sources).toHaveLength(1); // four 1 ms moves became one 4 ms grain
+    const trueRate = (4 * step * SECONDS_PER_TURN) / (Math.PI * 2) / 0.004; // record seconds over real seconds
+    expect(sources[0].rate).toBeCloseTo(trueRate, 5);
+    expect(sources[0].rate).toBeCloseTo(1.8 / 1000 / 0.001, 5); // 1.8 s of record per turn: a thousandth of a turn per ms is 1.8x
+  });
+
+  it("holds the leftover of a move that was too short until the next one, and forgets it when the hand grabs the disc again", () => {
+    const { player, sources } = fake();
+    player.setRecord(record(), 1000);
+    player.spin(0.01, 0.001);
+    expect(sources).toHaveLength(0);
+    player.grab(); // a new hold starts fresh
+    player.spin(0.01, 0.001);
+    player.spin(0.01, 0.001);
+    expect(sources).toHaveLength(0);
+    player.spin(0.01, 0.003);
+    expect(sources).toHaveLength(1);
+  });
+
+  it("fades a grain it drops, over a few milliseconds, instead of stopping it mid-wave", () => {
+    const { player, sources, gainRamps } = fake();
+    player.setRecord(record(), 1000);
+    for (let i = 0; i < 12; i++) player.spin(0.2, 0.016);
+    expect(sources.filter((s) => s.stopped).length).toBeGreaterThan(0);
+    expect(gainRamps.length).toBeGreaterThan(0);
+    expect(gainRamps.every((r) => r.to === 0 && Math.abs(r.at - CUT_FADE_SEC) < 1e-9)).toBe(true); // time stands still in the fake: now + the fade
+    const dropped = sources.find((s) => s.stopped)!;
+    expect(dropped.stopAt).toBeGreaterThan(CUT_FADE_SEC);
+  });
+
   it("frees a grain when it ends", () => {
     const { player, sources } = fake();
     player.setRecord(record(), 1000);
@@ -199,6 +251,7 @@ describe("the turntable disc's player", () => {
     expect(player.stats().spinning).toBe(false);
     expect(player.stats().live).toBe(0);
     expect(sources[0].stopped).toBe(true);
+    expect(sources[0].stopAt).toBeGreaterThan(CUT_FADE_SEC); // stopped after a short fade, not on the spot
   });
 
   it("a new record puts the needle back at the start", () => {

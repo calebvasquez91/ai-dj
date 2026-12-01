@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { angleDelta, smoothSpeed } from "@/lib/scratchPlatter";
+import { angleDelta, clampSpeed, smoothSpeed, speedReading } from "@/lib/scratchPlatter";
 import { getPlatterPlayer } from "@/lib/platterBridge";
 
 /** A disc held still this long (ms) before it is let go of is not thrown: it does not freewheel. */
@@ -75,7 +75,8 @@ export function Turntable({ recordName, dropHint }: TurntableProps) {
           g.prevT = e.timeStamp;
           if (delta === 0) return;
           g.lastMoveT = performance.now();
-          if (dt > 0) g.omega = smoothSpeed(g.omega, delta / dt);
+          const reading = speedReading(delta, dt); // null for a gap too short to tell a speed from
+          if (reading != null) g.omega = clampSpeed(smoothSpeed(g.omega, reading));
           draw(delta);
           getPlatterPlayer()?.spin(delta, dt);
         }}

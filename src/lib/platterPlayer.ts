@@ -1,7 +1,7 @@
 // Plays the DJ board's turntable disc. The disc's moves (lib/scratchPlatter.ts) arrive as "the disc turned this far in this long"; each one is played as a short grain cut from the record, forwards or
 // backwards, at the speed it was turned. When the person lets go of a spinning disc it keeps turning and slows down by itself (a freewheeling platter). Written against a minimal audio-context shape so it
 // can be tested without a browser; components/DjBoardAudio.tsx hands it the real one. It is a separate voice from the pads and from the Auto DJ's own scratches (lib/scratchAudio.ts), which it never touches.
-import { extractSlice, freewheelSpeed, planSlice, type Slice } from "@/lib/scratchPlatter";
+import { MIN_SLICE_SEC, extractSlice, freewheelSpeed, planSlice, type Slice } from "@/lib/scratchPlatter";
 
 export interface PlatterAudioContext {
   readonly currentTime: number;
@@ -9,7 +9,11 @@ export interface PlatterAudioContext {
   readonly state?: string;
   resume?: () => Promise<void>;
   createBuffer(channels: number, length: number, sampleRate: number): { getChannelData(channel: number): Float32Array };
-  createGain(): { gain: { value: number }; connect(to: unknown): unknown; disconnect(): void };
+  createGain(): {
+    gain: { value: number; cancelScheduledValues(t: number): void; setValueAtTime(v: number, t: number): void; linearRampToValueAtTime(v: number, t: number): void };
+    connect(to: unknown): unknown;
+    disconnect(): void;
+  };
   createBufferSource(): {
     buffer: unknown;
     playbackRate: { value: number };
@@ -33,12 +37,18 @@ export interface PlatterDeps {
 
 /** Most grains sounding at once; a burst of fast moves drops the oldest rather than piling up. */
 const MAX_LIVE_GRAINS = 8;
+/** How long a grain that is cut off (dropped, or stopped by Stop) takes to fade out, seconds: a few milliseconds, so it does not click. */
+export const CUT_FADE_SEC = 0.004;
 
 export function createPlatterPlayer(deps: PlatterDeps) {
   let record: Float32Array | null = null;
   let recordRate = 44100;
   let position = 0; // the needle, seconds along the record
-  const live: { source: { stop(when?: number): void; disconnect(): void }; gain: { disconnect(): void } }[] = [];
+  type Grain = { source: { stop(when?: number): void; disconnect(): void }; gain: { gain: { value: number; cancelScheduledValues(t: number): void; setValueAtTime(v: number, t: number): void; linearRampToValueAtTime(v: number, t: number): void }; disconnect(): void } };
+  const live: Grain[] = [];
+  // Moves too short to play on their own (events a millisecond apart) are added up until there is enough to play, so a fast pointer is played at its true speed instead of as overlapping slow grains.
+  let pendingAngle = 0;
+  let pendingDt = 0;
   let frame: number | null = null;
   let grains = 0;
   const raf = deps.requestFrame ?? ((cb) => requestAnimationFrame(cb));
@@ -47,6 +57,24 @@ export function createPlatterPlayer(deps: PlatterDeps) {
   function stopFreewheel() {
     if (frame != null) caf(frame);
     frame = null;
+  }
+
+  /** Fades a grain out over CUT_FADE_SEC and stops it. */
+  function cut(grain: Grain) {
+    const ctx = deps.getContext();
+    try {
+      if (!ctx) {
+        grain.source.stop();
+        return;
+      }
+      const now = ctx.currentTime;
+      grain.gain.gain.cancelScheduledValues(now);
+      grain.gain.gain.setValueAtTime(grain.gain.gain.value, now);
+      grain.gain.gain.linearRampToValueAtTime(0, now + CUT_FADE_SEC);
+      grain.source.stop(now + CUT_FADE_SEC + 0.002);
+    } catch {
+      // already ended
+    }
   }
 
   function playSlice(ctx: PlatterAudioContext, slice: Slice) {
@@ -63,15 +91,11 @@ export function createPlatterPlayer(deps: PlatterDeps) {
     gain.gain.value = deps.getLevel();
     source.connect(gain);
     gain.connect(destination);
-    const grain = { source, gain };
+    const grain: Grain = { source, gain };
     live.push(grain);
     while (live.length > MAX_LIVE_GRAINS) {
       const old = live.shift();
-      try {
-        old?.source.stop();
-      } catch {
-        // already ended
-      }
+      if (old) cut(old);
     }
     source.addEventListener("ended", () => {
       const i = live.indexOf(grain);
@@ -92,7 +116,12 @@ export function createPlatterPlayer(deps: PlatterDeps) {
     const ctx = deps.getContext();
     if (!ctx || !record) return false;
     if (ctx.state === "suspended") ctx.resume?.().catch(() => {});
-    const { nextPosSec, slice } = planSlice(position, deltaAngle, dtSec, record.length / recordRate);
+    pendingAngle += deltaAngle;
+    pendingDt += Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 0;
+    if (pendingDt < MIN_SLICE_SEC) return true; // not enough time has passed to play: keep adding
+    const { nextPosSec, slice } = planSlice(position, pendingAngle, pendingDt, record.length / recordRate);
+    pendingAngle = 0;
+    pendingDt = 0;
     position = nextPosSec;
     if (slice) playSlice(ctx, slice);
     return true;
@@ -104,10 +133,16 @@ export function createPlatterPlayer(deps: PlatterDeps) {
       record = samples;
       recordRate = sampleRate;
       position = 0;
+      pendingAngle = 0;
+      pendingDt = 0;
     },
     hasRecord: () => record != null,
     /** A hand on the disc: any freewheel stops. */
-    grab: stopFreewheel,
+    grab() {
+      stopFreewheel();
+      pendingAngle = 0;
+      pendingDt = 0;
+    },
     spin,
     /**
      * The hand lets go at `omega` radians per second: the disc keeps turning, slowing under friction, until it stops. `onTurn` is told each step's angle so the picture can follow.
@@ -135,13 +170,11 @@ export function createPlatterPlayer(deps: PlatterDeps) {
     /** Cuts everything off: the freewheel and any grain still sounding. */
     stop() {
       stopFreewheel();
+      pendingAngle = 0;
+      pendingDt = 0;
       while (live.length) {
         const g = live.shift();
-        try {
-          g?.source.stop();
-        } catch {
-          // already ended
-        }
+        if (g) cut(g);
       }
     },
     /** For tests: the needle's position, how many grains sounded in all and how many are sounding now. */

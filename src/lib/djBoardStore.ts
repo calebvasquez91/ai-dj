@@ -10,6 +10,9 @@ interface DjBoardState {
   pads: Pads;
   /** The FX sound on the turntable disc (its id), or null for the built-in record. */
   record: string | null;
+  /** What is really on the platter (a sound's id, null for the built-in record) and how loading `record` is going: they differ when the sound is still decoding, would not load, or is not for this playlist. */
+  recordInUse: string | null;
+  recordStatus: "ready" | "loading" | "failed";
   /** Set once the saved pads have been read (they cannot be read on the server). */
   loaded: boolean;
   /** A press of a pad: the deck engine plays that pad's sound for each new `seq`, starting it over if it is already sounding (that restart is the stutter). */
@@ -28,6 +31,8 @@ interface DjBoardState {
   prune: (knownIds: ReadonlySet<string>) => void;
   /** Puts an FX sound on the turntable disc (null: the built-in record). */
   setRecord: (fxId: string | null) => void;
+  /** Reported by the audio side: what is on the platter now and how the wanted record is loading. */
+  setRecordStatus: (inUse: string | null, status: "ready" | "loading" | "failed") => void;
   triggerPad: (pad: number) => void;
   previewFx: (fxId: string) => void;
   stopPad: (pad: number | null) => void;
@@ -51,6 +56,8 @@ export const useDjBoard = create<DjBoardState>((set, get) => {
     open: false,
     pads: emptyPads(),
     record: null,
+    recordInUse: null,
+    recordStatus: "ready",
     loaded: false,
     trigger: { seq: 0, pad: 0 },
     preview: { seq: 0, fxId: null },
@@ -77,6 +84,10 @@ export const useDjBoard = create<DjBoardState>((set, get) => {
       // an empty library is a failed load (see prunePads), so it never takes the record off the disc
       const record = get().record;
       if (record != null && knownIds.size > 0 && !knownIds.has(record)) get().setRecord(null);
+    },
+    setRecordStatus: (inUse, status) => {
+      const s = get();
+      if (s.recordInUse !== inUse || s.recordStatus !== status) set({ recordInUse: inUse, recordStatus: status });
     },
     setRecord: (fxId) => {
       if (fxId === get().record) return;

@@ -7,6 +7,8 @@ import { createPadPlayer, type PadAudioContext } from "@/lib/padPlayer";
 import { createPlatterPlayer, type PlatterAudioContext } from "@/lib/platterPlayer";
 import { setPlatterPlayer } from "@/lib/platterBridge";
 import { synthesizeRecord } from "@/lib/scratchPlatter";
+import { createRecordLoader } from "@/lib/recordLoader";
+import { useDjMoves } from "@/lib/djMovesStore";
 import { getPadOutput, setFallbackVolume } from "@/lib/padOutput";
 import { isHalloweenFx } from "@/lib/fxAffinity";
 import { SPOOKY_FX_BASE_GAIN } from "@/lib/spookyFx";
@@ -33,11 +35,16 @@ export function DjBoardAudio() {
       getLevel: () => scaledFxGain(SPOOKY_FX_BASE_GAIN, useStore.getState().fxLevel),
       decode: decodeUrl,
     });
-    // The turntable disc: its own voice, on the same output as the pads. Handed to the disc on the board through platterBridge.
+    // The turntable disc: its own voice, on the same output as the pads. Handed to the disc on the board through platterBridge. Its volume is the Settings "Scratch volume" (the person's own scratch follows
+    // the same slider as the Auto DJ's), read on every move so the slider applies at once.
     const platter = createPlatterPlayer({
       getContext: () => (getPadOutput()?.ctx as unknown as PlatterAudioContext | undefined) ?? null,
       getDestination: () => getPadOutput()?.master ?? null,
-      getLevel: () => scaledFxGain(SPOOKY_FX_BASE_GAIN, useStore.getState().fxLevel),
+      getLevel: () => {
+        const moves = useDjMoves.getState();
+        moves.load(); // the saved settings are read once, the first time they are needed
+        return moves.settings.scratchVolume;
+      },
     });
     setPlatterPlayer(platter);
 
@@ -58,37 +65,24 @@ export function DjBoardAudio() {
       }
     };
 
-    /** The record on the disc: the FX sound dropped on it (while the playlist may use it), else the built-in one. Loaded once the board is open, like the pads' sounds. */
-    let recordLoaded: string | null | undefined;
-    let recordRequest = 0;
-    const syncRecord = async () => {
+    /** The record on the disc: the FX sound dropped on it (while the playlist may use it), else the built-in one (lib/recordLoader.ts, which also tells the board what is really on the disc). Loaded once the board is open, like the pads' sounds. */
+    const records = createRecordLoader({
+      decode: async (url) => {
+        const buffer = await decodeUrl(url);
+        return { channels: Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c)), sampleRate: buffer.sampleRate };
+      },
+      builtIn: () => {
+        const output = getPadOutput();
+        return output ? { samples: synthesizeRecord(output.ctx.sampleRate), sampleRate: output.ctx.sampleRate } : null;
+      },
+      setRecord: (samples, sampleRate) => platter.setRecord(samples, sampleRate),
+      onStatus: (inUse, status) => useDjBoard.getState().setRecordStatus(inUse, status),
+    });
+    const syncRecord = () => {
       const board = useDjBoard.getState();
       if (!board.open) return;
-      const output = getPadOutput();
-      if (!output) return;
       const fx = usableFx(board.record);
-      const wanted = fx?.id ?? null;
-      if (recordLoaded === wanted) return;
-      const mine = ++recordRequest;
-      if (fx) {
-        try {
-          const buffer = await decodeUrl(fx.sourceUrl);
-          if (mine !== recordRequest) return; // another record was asked for while this one decoded
-          const mono = new Float32Array(buffer.length);
-          for (let c = 0; c < buffer.numberOfChannels; c++) {
-            const data = buffer.getChannelData(c);
-            for (let i = 0; i < data.length; i++) mono[i] += data[i] / buffer.numberOfChannels;
-          }
-          platter.setRecord(mono, buffer.sampleRate);
-          recordLoaded = wanted;
-          return;
-        } catch {
-          // a sound that will not load: the disc keeps the built-in record
-        }
-      }
-      if (mine !== recordRequest) return;
-      platter.setRecord(synthesizeRecord(output.ctx.sampleRate), output.ctx.sampleRate);
-      recordLoaded = null;
+      void records.sync(fx ? { id: fx.id, url: fx.sourceUrl } : null);
     };
 
     setFallbackVolume(useStore.getState().volume);
@@ -98,7 +92,7 @@ export function DjBoardAudio() {
         platter.stop();
       }
       if (state.pads !== prev.pads || state.open !== prev.open) syncPadSounds();
-      if (state.record !== prev.record || state.open !== prev.open) void syncRecord();
+      if (state.record !== prev.record || state.open !== prev.open) syncRecord();
       if (state.trigger.seq !== prev.trigger.seq) {
         const fx = usableFx(state.pads[state.trigger.pad]);
         if (fx) void player.pressPad(state.trigger.pad, fx.id, fx.sourceUrl);
@@ -117,11 +111,11 @@ export function DjBoardAudio() {
       if (state.volume !== prev.volume) setFallbackVolume(state.volume);
       if (state.fxLibrary !== prev.fxLibrary || state.activePlaylistTheme !== prev.activePlaylistTheme) {
         syncPadSounds();
-        void syncRecord();
+        syncRecord();
       }
     });
     syncPadSounds();
-    void syncRecord();
+    syncRecord();
     return () => {
       unsubscribeBoard();
       unsubscribeStore();

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useDjBoard } from "@/lib/djBoardStore";
-import { PAD_COUNT } from "@/lib/djBoardPads";
+import { PAD_COUNT, recordLabel } from "@/lib/djBoardPads";
 import { getEligibleFX, isHalloweenFx } from "@/lib/fxAffinity";
 import { formatTime } from "@/lib/format";
 import { CloseIcon } from "@/components/Icons";
@@ -165,6 +165,8 @@ export function DjBoard() {
   const close = useDjBoard((s) => s.close);
   const pads = useDjBoard((s) => s.pads);
   const record = useDjBoard((s) => s.record);
+  const recordInUse = useDjBoard((s) => s.recordInUse);
+  const recordStatus = useDjBoard((s) => s.recordStatus);
   const fxLibrary = useStore((s) => s.fxLibrary);
   const fxLibraryLoaded = useStore((s) => s.fxLibraryLoaded);
   const spooky = useStore((s) => s.activePlaylistTheme === "spooky");
@@ -319,11 +321,20 @@ export function DjBoard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-4">
-          <Turntable recordName={record && byId.get(record) ? byId.get(record)!.name : "Built-in record"} dropHint={drag != null && drag.overDisc} />
+          <Turntable
+            recordName={recordLabel({
+              record,
+              name: record ? byId.get(record)?.name : undefined,
+              usable: record ? (byId.get(record) ? isHalloweenFx(byId.get(record)!) === spooky : false) : true,
+              inUse: recordInUse,
+              status: recordStatus,
+            })}
+            dropHint={drag != null && drag.overDisc}
+          />
           <div className="min-w-0 flex-1 basis-48 text-xs text-muted">
             <p>
               <span className="font-semibold text-foreground">Turntable.</span> Hold the disc and turn it to scratch: forwards plays the record forwards, backwards plays it backwards, faster turning is faster and higher, and holding it still is
-              silence. Let go of a spinning disc and it slows down by itself. Drop any sound from the list on the disc to scratch that instead. This is your own scratch; the Auto DJ still scratches on its own.
+              silence. Let go of a spinning disc and it slows down by itself. Drop any sound from the list on the disc to scratch that instead. This is your own scratch, at the Scratch volume in Settings; the Auto DJ still scratches on its own.
             </p>
             {record != null && (
               <button type="button" onClick={() => useDjBoard.getState().setRecord(null)} className="btn-outline mt-2 !text-xs">

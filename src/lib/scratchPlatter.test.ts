@@ -10,9 +10,14 @@ import {
   STOP_SPEED,
   angleDelta,
   extractSlice,
+  MAX_SPEED,
+  MIN_READING_DT,
+  clampSpeed,
   freewheelSpeed,
+  mixToMono,
   planSlice,
   smoothSpeed,
+  speedReading,
   synthesizeRecord,
   wrapPosition,
 } from "./scratchPlatter";
@@ -36,10 +41,9 @@ describe("wrapPosition", () => {
 });
 
 describe("planSlice: one move of the disc", () => {
-  it("a full turn in a real second is a record at normal speed: one turn is SECONDS_PER_TURN of record", () => {
-    // a quarter turn in a quarter of SECONDS_PER_TURN is exactly normal speed
-    const dt = SECONDS_PER_TURN / 4 / 60; // keep dt inside the slice limits: 1/60 of that quarter
-    const { slice } = planSlice(0, (Math.PI * 2) / 4 / 60, dt, 3);
+  it("turning the disc at the speed of a record playing (one full turn in SECONDS_PER_TURN) plays the record at normal speed", () => {
+    // a 60th of a turn takes a 60th of SECONDS_PER_TURN at that speed
+    const { slice } = planSlice(0, (Math.PI * 2) / 60, SECONDS_PER_TURN / 60, 3);
     expect(slice!.rate).toBeCloseTo(1, 5);
   });
 
@@ -132,6 +136,42 @@ describe("the freewheeling disc", () => {
     expect(smoothSpeed(0, 10)).toBeCloseTo(4);
     expect(smoothSpeed(10, 10)).toBeCloseTo(10);
     expect(smoothSpeed(10, 0, 0.5)).toBeCloseTo(5);
+  });
+});
+
+describe("speed readings", () => {
+  it("reads a speed from a move, and nothing from a gap too short to tell", () => {
+    expect(speedReading(0.3, 0.03)).toBeCloseTo(10);
+    expect(speedReading(-0.3, 0.03)).toBeCloseTo(-10);
+    expect(speedReading(0.3, MIN_READING_DT / 2)).toBeNull();
+    expect(speedReading(0.3, 0)).toBeNull();
+  });
+
+  it("holds a speed to what a hand can do, either way", () => {
+    expect(clampSpeed(12)).toBe(12);
+    expect(clampSpeed(900)).toBe(MAX_SPEED);
+    expect(clampSpeed(-900)).toBe(-MAX_SPEED);
+  });
+});
+
+describe("mixToMono", () => {
+  it("averages the channels, so a stereo sound is no louder than its channels", () => {
+    const l = Float32Array.from([1, 0.5, -1]);
+    const r = Float32Array.from([0, 0.5, 1]);
+    expect(Array.from(mixToMono([l, r]))).toEqual([0.5, 0.5, 0]);
+  });
+
+  it("returns a copy of a mono sound, and an empty record for no channels", () => {
+    const m = Float32Array.from([0.1, 0.2]);
+    const copy = mixToMono([m]);
+    expect(Array.from(copy)).toEqual([Math.fround(0.1), Math.fround(0.2)]);
+    expect(copy).not.toBe(m);
+    expect(mixToMono([])).toHaveLength(0);
+  });
+
+  it("is as long as the first channel, and does not read past a shorter one", () => {
+    expect(mixToMono([Float32Array.from([1, 1, 1]), Float32Array.from([1])])).toHaveLength(3);
+    expect(Array.from(mixToMono([Float32Array.from([1, 1]), Float32Array.from([1, 1, 1, 1])]))).toEqual([1, 1]);
   });
 });
 

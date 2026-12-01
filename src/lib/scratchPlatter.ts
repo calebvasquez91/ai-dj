@@ -90,6 +90,33 @@ export function freewheelSpeed(omega: number, dtSec: number): number {
   return Math.abs(next) < STOP_SPEED ? 0 : next;
 }
 
+/** The fastest the disc is taken to turn, radians per second (about six turns a second): a faster reading is noise, not a hand. */
+export const MAX_SPEED = 40;
+/** A reading over a shorter gap than this (seconds) is ignored: two events a millisecond apart say nothing reliable about speed. */
+export const MIN_READING_DT = 0.002;
+
+/** The turn speed a move says, radians per second, or null when the gap is too short to tell. */
+export function speedReading(deltaAngle: number, dtSec: number): number | null {
+  return dtSec >= MIN_READING_DT ? deltaAngle / dtSec : null;
+}
+
+/** A speed held within what a hand can do. */
+export function clampSpeed(omega: number): number {
+  return Math.max(-MAX_SPEED, Math.min(MAX_SPEED, omega));
+}
+
+/** One mono record from a decoded sound's channels: their average, as long as the first channel. A mono sound comes back as a copy. */
+export function mixToMono(channels: readonly Float32Array[]): Float32Array {
+  if (channels.length === 0) return new Float32Array(0);
+  const length = channels[0].length;
+  const out = new Float32Array(length);
+  for (const data of channels) {
+    const n = Math.min(length, data.length);
+    for (let i = 0; i < n; i++) out[i] += data[i] / channels.length;
+  }
+  return out;
+}
+
 /** A smoothed speed from successive readings (exponential average), so one jittery event does not decide how fast a released disc keeps going. */
 export function smoothSpeed(previous: number, reading: number, weight = 0.4): number {
   return previous * (1 - weight) + reading * weight;
