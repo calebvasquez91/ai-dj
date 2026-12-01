@@ -66,4 +66,9 @@ describe("the DJ board's pads", () => {
     expect(prunePads(pads, new Set(["here"]))).toEqual(["here", null, null, null]);
     expect(prunePads(pads, new Set(["here", "gone"]))).toBe(pads);
   });
+
+  it("empties nothing from an empty library: that is a library that failed to load, and the layout must survive it", () => {
+    const pads = assignPad(assignPad(emptyPads(), 0, "a"), 1, "b");
+    expect(prunePads(pads, new Set())).toBe(pads);
+  });
 });

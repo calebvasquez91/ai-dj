@@ -36,6 +36,11 @@ export const RETRIGGER_FADE_SEC = 0.006;
 /** How many decoded sounds are kept besides the ones on pads (sounds only tried from the list). */
 export const PREVIEW_CACHE = 3;
 
+/** A tap on a list row plays at most this long, seconds (the FX Library panel's own preview limit): a loop or a background sound that runs for minutes is only sampled. */
+export const PREVIEW_MAX_SEC = 5;
+/** How long the end of a cut-off preview fades, seconds. */
+const PREVIEW_END_FADE_SEC = 0.15;
+
 export interface PadPlayerDeps {
   /** The live audio context, or null while the graph is not up. */
   getContext: () => PadAudioContext | null;
@@ -152,8 +157,17 @@ export function createPadPlayer(deps: PadPlayerDeps) {
     retain,
     /** A press of pad `index`. */
     pressPad: (index: number, fxId: string, url: string) => press(`pad:${index}`, fxId, url),
-    /** A tap on a list row: plays it once, on its own slot (replacing the last preview). */
-    preview: (fxId: string, url: string) => press("preview", fxId, url),
+    /** A tap on a list row: plays it, on its own slot (replacing the last preview), for at most PREVIEW_MAX_SEC. */
+    async preview(fxId: string, url: string): Promise<PadPressResult> {
+      const result = await press("preview", fxId, url);
+      if (result === "played") {
+        const voice = voices.get("preview");
+        setTimeout(() => {
+          if (voice && voices.get("preview") === voice) stopSlot("preview", PREVIEW_END_FADE_SEC); // not if a newer preview has replaced it
+        }, PREVIEW_MAX_SEC * 1000);
+      }
+      return result;
+    },
     /** Cuts one pad's sound off, or all of them (and the preview) with no index. */
     stop(index?: number | null) {
       if (index == null) {

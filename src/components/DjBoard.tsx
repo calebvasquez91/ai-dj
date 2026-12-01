@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useDjBoard } from "@/lib/djBoardStore";
 import { PAD_COUNT } from "@/lib/djBoardPads";
@@ -59,6 +59,8 @@ interface DragCallbacks {
 function createDragController({ onDrag, onTap }: DragCallbacks) {
   let g: { source: DragSource; label: string; startX: number; startY: number; pointerType: string; timer: ReturnType<typeof setTimeout> | null; active: boolean } | null = null;
   let current: DragState | null = null;
+  /** While a sound is carried the page must not scroll under the finger. Attached in the same breath as the pick-up (not after a render), so a finger that moves at once cannot start a scroll. */
+  const blockScroll = (e: TouchEvent) => e.preventDefault();
 
   const emit = (next: DragState | null) => {
     current = next;
@@ -68,6 +70,7 @@ function createDragController({ onDrag, onTap }: DragCallbacks) {
   function begin(x: number, y: number) {
     if (!g || g.active) return;
     g.active = true;
+    window.addEventListener("touchmove", blockScroll, { passive: false });
     if (g.source.kind === "pad") useDjBoard.getState().stopPad(g.source.pad); // a pad picked up stops sounding
     emit({ source: g.source, label: g.label, x, y, over: padAt(x, y) });
   }
@@ -114,6 +117,7 @@ function createDragController({ onDrag, onTap }: DragCallbacks) {
   function finish() {
     if (g?.timer) clearTimeout(g.timer);
     g = null;
+    window.removeEventListener("touchmove", blockScroll);
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", cancel);
@@ -158,11 +162,13 @@ export function DjBoard() {
   const [drag, setDrag] = useState<DragState | null>(null);
   const [pressed, setPressed] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState<string | null>(null);
+  /** When a pad was last played from the keyboard, so the click some browsers send after it is not a second press. */
+  const lastKeyAt = useRef(0);
 
   // The saved pads are read once the page is up, and dropped when their sound has left the library.
   useEffect(() => useDjBoard.getState().load(), []);
   useEffect(() => {
-    if (fxLibraryLoaded) useDjBoard.getState().prune(new Set(fxLibrary.map((f) => f.id)));
+    if (fxLibraryLoaded && fxLibrary.length > 0) useDjBoard.getState().prune(new Set(fxLibrary.map((f) => f.id))); // an empty library is a failed load, not an empty one
   }, [fxLibraryLoaded, fxLibrary]);
 
   const byId = useMemo(() => new Map(fxLibrary.map((f) => [f.id, f])), [fxLibrary]);
@@ -188,14 +194,6 @@ export function DjBoard() {
     []
   );
   useEffect(() => () => controller.cancel(), [controller]);
-
-  // While a finger is carrying a sound, the page must not scroll under it.
-  useEffect(() => {
-    if (!drag) return;
-    const stop = (e: TouchEvent) => e.preventDefault();
-    window.addEventListener("touchmove", stop, { passive: false });
-    return () => window.removeEventListener("touchmove", stop);
-  }, [drag]);
 
   // Escape closes the board, or drops a sound being carried.
   useEffect(() => {
@@ -228,9 +226,19 @@ export function DjBoard() {
       >
         <div className="flex items-center justify-between">
           <h2 className="text-sm heading">DJ board</h2>
-          <button type="button" onClick={close} className="btn-icon text-accent-purple hover:text-accent-pink" title="Close (Esc)" aria-label="Close the DJ board">
-            <CloseIcon />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => useDjBoard.getState().stopPad(null)}
+              className="btn-outline !text-xs"
+              title="Stop every sound the board is playing"
+            >
+              Stop sounds
+            </button>
+            <button type="button" onClick={close} className="btn-icon text-accent-purple hover:text-accent-pink" title="Close (Esc)" aria-label="Close the DJ board">
+              <CloseIcon />
+            </button>
+          </div>
         </div>
         <p className="-mt-1 text-xs text-muted">
           Drag a sound from the list onto a pad. Press a pad to play it, and press it again and again to stutter it. Hold a pad and drag it onto another pad to swap them, or off the pads to take it off.
@@ -250,6 +258,7 @@ export function DjBoard() {
                 aria-label={filled ? `Pad ${i + 1}: ${name ?? "sound"}` : `Pad ${i + 1}: empty`}
                 aria-disabled={filled && !usable ? true : undefined}
                 onPointerDown={(e) => {
+                  if (e.pointerType === "mouse" && e.button !== 0) return; // a right or middle click is not a press
                   if (!filled) return;
                   if (usable) {
                     useDjBoard.getState().triggerPad(i);
@@ -260,12 +269,25 @@ export function DjBoard() {
                 onPointerUp={() => setPressed((p) => (p === i ? null : p))}
                 onPointerLeave={() => setPressed((p) => (p === i ? null : p))}
                 onKeyDown={(e) => {
-                  if (!filled || !usable || e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
+                  if (e.key !== "Enter" && e.key !== " ") return;
                   e.preventDefault();
+                  // Space is also the app's play/pause key: preventDefault above tells KeyboardShortcuts this key is taken, so on a pad it plays the pad and nothing else.
+                  if (!filled || !usable || e.repeat) return;
+                  lastKeyAt.current = Date.now();
                   useDjBoard.getState().triggerPad(i);
                   setPressed(i);
                 }}
-                onKeyUp={() => setPressed((p) => (p === i ? null : p))}
+                onKeyUp={(e) => {
+                  if (e.key === "Enter" || e.key === " ") e.preventDefault(); // the browser would send a click for Space on key-up
+                  setPressed((p) => (p === i ? null : p));
+                }}
+                onClick={(e) => {
+                  // A mouse or finger already played the pad on press, and the keyboard on key-down. A click with no detail comes from assistive technology or voice control, which send only a click.
+                  if (e.detail !== 0 || !filled || !usable || Date.now() - lastKeyAt.current < 500) return;
+                  useDjBoard.getState().triggerPad(i);
+                  setPressed(i);
+                  setTimeout(() => setPressed((p) => (p === i ? null : p)), 150);
+                }}
                 className={`relative flex min-h-24 min-w-0 touch-none select-none flex-col overflow-hidden items-center justify-center gap-1 rounded-card border-2 p-2 text-center text-sm transition-transform ${
                   isOver ? "border-accent bg-accent/20" : filled ? "border-accent-purple/60 bg-surface-raised" : "border-dashed border-border/40 bg-surface-raised/50"
                 } ${pressed === i ? "scale-95 shadow-[0_0_14px_var(--accent-purple)]" : ""} ${filled && !usable ? "opacity-50" : ""}`}

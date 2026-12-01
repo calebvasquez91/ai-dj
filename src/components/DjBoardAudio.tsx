@@ -49,6 +49,7 @@ export function DjBoardAudio() {
 
     setFallbackVolume(useStore.getState().volume);
     const unsubscribeBoard = useDjBoard.subscribe((state, prev) => {
+      if (prev.open && !state.open) player.stop(); // closing the board stops what it started: a long sound must not play on with nothing on screen to stop it
       if (state.pads !== prev.pads || state.open !== prev.open) syncPadSounds();
       if (state.trigger.seq !== prev.trigger.seq) {
         const fx = usableFx(state.pads[state.trigger.pad]);

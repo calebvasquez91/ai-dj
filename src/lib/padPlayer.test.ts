@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { PREVIEW_CACHE, RETRIGGER_FADE_SEC, createPadPlayer, type PadAudioContext, type PadBufferSource, type PadGainNode } from "./padPlayer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PREVIEW_CACHE, PREVIEW_MAX_SEC, RETRIGGER_FADE_SEC, createPadPlayer, type PadAudioContext, type PadBufferSource, type PadGainNode } from "./padPlayer";
 
 /** A fake audio context that records what the player does to it. */
 function fakeAudio() {
@@ -203,6 +203,44 @@ describe("stopping, previewing and what is kept", () => {
     await player.preview("fx-c", "uc");
     expect(audio.sources[1].stoppedAt).not.toBeNull();
     expect(player.stats().voices).toBe(2);
+  });
+
+  describe("a preview is only a sample", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("fades out after PREVIEW_MAX_SEC, so a loop that runs for minutes does not play on", async () => {
+      vi.useFakeTimers();
+      const { player, audio } = makePlayer();
+      await player.preview("fx", "u1");
+      expect(player.stats().voices).toBe(1);
+      vi.advanceTimersByTime(PREVIEW_MAX_SEC * 1000 - 1);
+      expect(audio.sources[0].stoppedAt).toBeNull();
+      vi.advanceTimersByTime(2);
+      expect(audio.sources[0].stoppedAt).not.toBeNull();
+      expect(player.stats().voices).toBe(0);
+    });
+
+    it("does not cut a newer preview short when an older one's time is up", async () => {
+      vi.useFakeTimers();
+      const { player, audio, setTime } = makePlayer();
+      await player.preview("fx-a", "ua");
+      vi.advanceTimersByTime(3000);
+      setTime(3);
+      await player.preview("fx-b", "ub"); // replaces the first
+      vi.advanceTimersByTime(2500); // the first one's 5 s is up; the second has played 2.5 s
+      expect(audio.sources[1].stoppedAt).toBeNull();
+      vi.advanceTimersByTime(2600);
+      expect(audio.sources[1].stoppedAt).not.toBeNull();
+    });
+
+    it("never touches a pad's sound", async () => {
+      vi.useFakeTimers();
+      const { player, audio } = makePlayer();
+      await player.pressPad(0, "fx-a", "ua");
+      await player.preview("fx-b", "ub");
+      vi.advanceTimersByTime(PREVIEW_MAX_SEC * 1000 + 100);
+      expect(audio.sources[0].stoppedAt).toBeNull();
+    });
   });
 
   it("retain() keeps the sounds on pads decoded and lets older tried sounds go beyond a few", async () => {

@@ -54,7 +54,11 @@ export function clearPad(pads: Pads, index: number): Pads {
   return pads.map((id, i) => (i === index ? null : id));
 }
 
-/** Empties the pads whose sound is no longer in the library (it was deleted), once the library is known. */
+/**
+ * Empties the pads whose sound is no longer in the library (it was deleted), once the library is known. An EMPTY library is taken to mean it did not load (the store marks the
+ * FX library loaded even after a failed request), so it empties nothing: a bad connection must not cost anyone their layout.
+ */
 export function prunePads(pads: Pads, knownIds: ReadonlySet<string>): Pads {
+  if (knownIds.size === 0) return pads;
   return pads.some((id) => id != null && !knownIds.has(id)) ? pads.map((id) => (id != null && knownIds.has(id) ? id : null)) : pads;
 }

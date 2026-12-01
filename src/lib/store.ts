@@ -172,8 +172,6 @@ interface PlayerState {
   mixNowRequestId: number;
   /** Beat Jump — a CDJ-style instant forward/back nudge, in a fixed beat count. Two independent counters (not one +/- field) so a rapid forward-then-back tap can never collide into "no change" — same shape as mixNowRequestId. */
   beatJumpForwardRequestId: number;
-  /** Bumped by the player bar's FX button (any playlist); DualDeckStage plays a random Effects-category sound on each change. */
-  fxRequestId: number;
   beatJumpBackRequestId: number;
   /** Vinyl Brake Stop, exposed as a direct manual cue — see triggerBackspin in DualDeckStage.tsx. */
   backspinRequestId: number;
@@ -419,7 +417,6 @@ interface PlayerState {
   setSongSync: (status: SongSyncStatus | null) => void;
   /** Reads the saved Auto FX settings (browser only; called once on app load). */
   loadAutoFx: () => void;
-  requestFx: () => void;
   setMashupEnabled: (enabled: boolean) => void;
   setTrackPlayPreference: (trackId: string, preference: Track["playPreference"]) => void;
   /** Manual tags (e.g. "halloween", "spooky") — drives the Spooky Music system playlist's auto-membership. */
@@ -552,7 +549,6 @@ export const useStore = create<PlayerState>()(
       crossfadeOverrideSec: null,
       mixNowRequestId: 0,
       beatJumpForwardRequestId: 0,
-      fxRequestId: 0,
       beatJumpBackRequestId: 0,
       backspinRequestId: 0,
       reverseRequestId: 0,
@@ -1096,7 +1092,6 @@ export const useStore = create<PlayerState>()(
       loadSongSync: () => set({ songSyncAuto: loadSongSyncSettings().auto }),
       requestSongSync: () => set((s) => ({ songSyncRequestId: s.songSyncRequestId + 1 })),
       setSongSync: (songSync) => set({ songSync }),
-      requestFx: () => set((s) => ({ fxRequestId: s.fxRequestId + 1 })),
       setMashupEnabled: (enabled) => set({ mashupEnabled: enabled }),
       // Only localLibrary is the source of truth for curation flags, but
       // patch every place a matching track object might already live so a
