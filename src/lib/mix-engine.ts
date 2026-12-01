@@ -87,7 +87,7 @@ export function overlapSecFor(bpm: number): number {
 /**
  * The volumes of a hand-over `progress` of the way through (0 to 1) in which the first song goes out faster than the second comes in: the first is under 0.2 only once the second is above 0.9, and silent at
  * the end. The second song rises as an equal-power fade does; the first follows cos^1.5, which keeps the combined loudness within about 1 dB (a plain equal-power fade leaves the first song above 0.2 for
- * three quarters of the hand-over, which is the long overlap the DJ was too slow to end).
+ * about 87% of the hand-over, this one for about 76%: the shorter window does most of the work, this just stops the first song hanging on at the end).
  */
 export function quickOutGains(progress: number): { outGain: number; inGain: number } {
   const p = Math.min(1, Math.max(0, progress));
@@ -110,9 +110,10 @@ export function quickOutCurves(steps = 64): { outCurve: Float32Array; inCurve: F
 /**
  * The categories whose window is a plain two-song overlap, so the window itself is held to overlapSecFor (two bars, 3 to 6 s): the first song fades out and the second in over it, and the effect and the
  * incoming entry are scheduled from that window, so both stay where they are meant to be (the second song is heard from its planned entry; an EQ or filter move happens while both songs play). The others
- * keep the window their technique defines: a riser, a drop swap, a tempo ramp or a reverse are long on purpose, and a brake, a spin-up, a scratch or a cut are short already.
+ * keep the window their technique defines: a riser, a drop swap, a tempo ramp or a reverse are long on purpose, a brake, a spin-up, a scratch or a cut are short already, and vocal layering needs its length
+ * (the acapella is laid over the other song for the whole window, so a 4 s window would leave it nothing to do).
  */
-export const QUICK_OUT_CATEGORIES: ReadonlySet<TransitionCategory> = new Set<TransitionCategory>(["blend", "eq-filter", "eq-kill", "reverb", "effects", "digital", "vocal"]);
+export const QUICK_OUT_CATEGORIES: ReadonlySet<TransitionCategory> = new Set<TransitionCategory>(["blend", "eq-filter", "eq-kill", "reverb", "effects", "digital"]);
 
 // bestTempoRatio lives in tempoRatio.ts (a leaf the analysis worker can import); re-exported so callers are unchanged.
 export { bestTempoRatio };
@@ -669,6 +670,8 @@ export interface PlanTransitionArgs {
   next: { track: Track; analysis: TrackAnalysis };
   genreHint?: string | null;
   overrideSec?: number | null;
+  /** True when `overrideSec` was chosen by the planner (the genre plan's fade or cut), not set by the person: the two-bar overlap cap then still applies, to the length given. A person's own Crossfade setting is never cut. */
+  overrideIsPlanned?: boolean;
   /** The outgoing track's current playback position, if known — enables phase-locking the incoming track's entry point to the outgoing track's current beat position (not just its own beat grid), so the downbeats actually land together instead of just matching tempo. */
   currentElapsedSec?: number | null;
   djMode?: DjSetMode;
@@ -870,6 +873,7 @@ export function planTransition({
   next,
   genreHint = null,
   overrideSec = null,
+  overrideIsPlanned = false,
   currentElapsedSec = null,
   djMode = "auto",
   recentTransitionIds = [],
@@ -938,8 +942,9 @@ export function planTransition({
   const windowBeats = windowBeatsForTransition(transition, tempoSync, bpmDelta);
   const effectiveBpm = current.analysis.bpm > 0 ? current.analysis.bpm : 120;
   const minWindowSec = MIN_WINDOW_SEC_BY_CATEGORY[transition.category];
-  // A plain overlap is held to two bars (overlapSecFor), unless the person chose the crossfade length: their setting means what it says.
-  const quickOut = overrideSec == null && QUICK_OUT_CATEGORIES.has(transition.category) && transition.id !== "acapella-mashup";
+  // A plain overlap is held to two bars (overlapSecFor), unless the person chose the crossfade length: their setting means what it says. A length the genre planner chose is still held to it.
+  const personsOwnSec = overrideSec != null && !overrideIsPlanned;
+  const quickOut = !personsOwnSec && QUICK_OUT_CATEGORIES.has(transition.category);
   const plainWindowSec =
     overrideSec != null
       ? clamp(overrideSec, MIN_CROSSFADE_SEC, MAX_CROSSFADE_SEC)

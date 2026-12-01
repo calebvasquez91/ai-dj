@@ -7,6 +7,8 @@ import {
   camelotCompatibility,
   chooseTransition,
   chooseTransitionWithBreakdown,
+  equalPowerCurves,
+  equalPowerGains,
   mashupGainCurves,
   QUICK_OUT_CATEGORIES,
   quickOutCurves,
@@ -980,19 +982,26 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(overlapSecFor(NaN)).toBeCloseTo(4);
   });
 
-  it("quickOutGains: the first song is under 0.2 only once the second is above 0.9, silent at the end, and the loudness stays even", () => {
+  it("quickOutGains: the first song is silent at the end, the loudness stays even, and it goes out sooner than an equal-power fade would", () => {
     expect(quickOutGains(0)).toEqual({ outGain: 1, inGain: 0 });
     expect(quickOutGains(1).outGain).toBeCloseTo(0);
     expect(quickOutGains(1).inGain).toBeCloseTo(1);
-    let firstUnder: number | null = null;
     for (let i = 0; i <= 200; i++) {
       const { outGain, inGain } = quickOutGains(i / 200);
-      if (firstUnder === null && outGain < 0.2) firstUnder = inGain;
       const power = outGain ** 2 + inGain ** 2;
       expect(power).toBeGreaterThan(0.7); // never more than about 1.5 dB under the loudness of one song
       expect(power).toBeLessThan(1.05);
     }
-    expect(firstUnder).toBeGreaterThan(0.9);
+    // the time the first song spends above 0.2: an equal-power fade keeps it there for about 87% of the hand-over, this one for about 76%
+    const timeAbove = (gainAt: (p: number) => number) => {
+      let n = 0;
+      for (let i = 0; i <= 1000; i++) if (gainAt(i / 1000) > 0.2) n++;
+      return n / 1001;
+    };
+    expect(timeAbove((p) => equalPowerGains(p).outGain)).toBeGreaterThan(0.85);
+    expect(timeAbove((p) => quickOutGains(p).outGain)).toBeLessThan(0.8); // about 76%
+    // at the half-way point the first song is already quieter than the second, where an equal-power fade has them level
+    expect(quickOutGains(0.5).outGain).toBeLessThan(quickOutGains(0.5).inGain * 0.9);
   });
 
   it("quickOutGains clamps its input", () => {
@@ -1010,24 +1019,26 @@ describe("how long two songs may overlap (the first song must be out soon after 
       expect(outCurve[i]).toBeLessThanOrEqual(outCurve[i - 1] + 1e-6);
       expect(inCurve[i]).toBeGreaterThanOrEqual(inCurve[i - 1] - 1e-6);
     }
-    const firstUnder = outCurve.findIndex((v) => v < 0.2);
-    expect(inCurve[firstUnder]).toBeGreaterThan(0.85);
+    // by 80% of the window the first song is under 0.2 (an equal-power fade only gets there at about 87%)
+    expect(outCurve[Math.floor(outCurve.length * 0.8)]).toBeLessThan(0.2);
+    expect(outCurve[Math.floor(outCurve.length * 0.8)]).toBeLessThan(equalPowerCurves().outCurve[Math.floor(outCurve.length * 0.8)]);
   });
 
-  const forced = (id: string, bpm: number, overrideSec?: number) => {
+  const forcedArgs = (id: string, bpm: number, overrideSec?: number) => {
     const a = makeAnalysis({ bpm, bpmConfidence: 0.9 });
-    return planTransition({
+    return {
       current: { track: makeTrack("a", 240), analysis: a },
       next: { track: makeTrack("b", 240), analysis: a },
       forceTransitionId: id,
       overrideSec,
-      djMode: "auto",
+      djMode: "auto" as const,
       quantize: true,
-    });
+    };
   };
+  const forced = (id: string, bpm: number, overrideSec?: number) => planTransition(forcedArgs(id, bpm, overrideSec));
 
   it("every plain-overlap transition has a window of at most two bars (3 to 6 s) and the quick-out hand-over", () => {
-    const ids = transitions.filter((t) => QUICK_OUT_CATEGORIES.has(t.category) && t.id !== "acapella-mashup").map((t) => t.id);
+    const ids = transitions.filter((t) => QUICK_OUT_CATEGORIES.has(t.category)).map((t) => t.id);
     expect(ids.length).toBeGreaterThan(5);
     let checked = 0;
     for (const bpm of [70, 95, 120, 128, 150]) {
@@ -1054,6 +1065,24 @@ describe("how long two songs may overlap (the first song must be out soon after 
       expect(plan.windowSec, id).toBeGreaterThan(MAX_OVERLAP_SEC);
     }
     expect(checked).toBeGreaterThan(0);
+  });
+
+  it("vocal layering keeps its own length (the acapella needs the window)", () => {
+    const plan = forced("vocal-layering", 128);
+    if (plan.transitionId === "vocal-layering") {
+      expect(plan.handOver).toBe("equal-power");
+      expect(plan.windowSec).toBeGreaterThan(MAX_OVERLAP_SEC);
+    }
+    expect(QUICK_OUT_CATEGORIES.has("vocal")).toBe(false);
+  });
+
+  it("a length the genre planner chose is still held to two bars, unlike the person's own", () => {
+    const planned = planTransition({ ...forcedArgs("phrase-blend", 128), overrideSec: 16, overrideIsPlanned: true });
+    expect(planned.handOver).toBe("quick-out");
+    expect(planned.windowSec).toBeLessThanOrEqual(overlapSecFor(128) + 1e-9);
+    const persons = planTransition({ ...forcedArgs("phrase-blend", 128), overrideSec: 16 });
+    expect(persons.handOver).toBe("equal-power");
+    expect(persons.windowSec).toBeCloseTo(16);
   });
 
   it("the person's own crossfade length is honoured, not cut to two bars", () => {

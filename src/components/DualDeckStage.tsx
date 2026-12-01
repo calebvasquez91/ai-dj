@@ -74,6 +74,7 @@ import {
   planSongSync,
   sectionLabelAt,
   songSyncCrossfadeCurves,
+  songSyncHandOverTiming,
   songSyncStateAt,
   songSyncTrigger,
   type SongSyncPhase,
@@ -2915,7 +2916,7 @@ export function DualDeckStage() {
         const barSrcSec = (4 * 60) / plan.bpmFrom;
         const entryRaw = report.mixInMs / 1000;
         const entryB = nextGridPointAfter(bAnalysis, Math.max(entryRaw, SONG_SYNC_MIN_ENTRY_SEC) - 0.01);
-        const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / plan.bpmTo;
+        const { crossfadeSec } = songSyncHandOverTiming(plan.bpmTo, MAX_OVERLAP_SEC);
         if (nextTrack.durationSec - entryB < crossfadeSec + 10) return false; // not enough of B left after the entry
         const note = review.listenerNote;
         useStore.getState().setSongSync({ ...initialSongSyncStatus(plan, nextTrack.title, "analyzing"), listenerNote: note });
@@ -3070,10 +3071,9 @@ export function DualDeckStage() {
       const ctx = audioCtxRef.current;
       const toNodes = deckNodesRef.current[s.toDeckId];
       if (!ctx || !toNodes || s.tXfWallMs == null) return;
-      const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / s.plan.bpmTo;
-      const handOverSec = Math.min(crossfadeSec, MAX_OVERLAP_SEC);
+      const { crossfadeSec, handOverSec, startOffsetSec } = songSyncHandOverTiming(s.plan.bpmTo, MAX_OVERLAP_SEC);
       const delaySec = Math.max(0.01, (s.tXfWallMs - nowMs) / 1000);
-      const t0 = ctx.currentTime + delaySec + (crossfadeSec - handOverSec);
+      const t0 = ctx.currentTime + delaySec + startOffsetSec;
       const curves = songSyncCrossfadeCurves();
       s.voiceGain.gain.cancelScheduledValues(ctx.currentTime);
       s.voiceGain.gain.setValueAtTime(1, ctx.currentTime);

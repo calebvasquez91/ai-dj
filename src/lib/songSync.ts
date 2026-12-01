@@ -213,6 +213,16 @@ export const SONG_SYNC_CROSSFADE_STEPS: readonly (readonly [number, number, numb
   [0.6, 0.0, 0.7, 1.0],
 ];
 
+/**
+ * How the hand-over is timed at the incoming song's tempo: the crossfade lasts SONG_SYNC_CROSSFADE_BARS bars (`crossfadeSec`), but both songs are audible for no more than `maxOverlapSec` of it, so at a slow
+ * tempo the first song plays on alone for `startOffsetSec` and the hand-over (`handOverSec`) still ends where the crossfade ends.
+ */
+export function songSyncHandOverTiming(bpmTo: number, maxOverlapSec: number): { crossfadeSec: number; handOverSec: number; startOffsetSec: number } {
+  const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / (bpmTo > 0 ? bpmTo : 120);
+  const handOverSec = Math.min(crossfadeSec, maxOverlapSec);
+  return { crossfadeSec, handOverSec, startOffsetSec: crossfadeSec - handOverSec };
+}
+
 /** Both volumes `barsIn` bars (0 to SONG_SYNC_CROSSFADE_BARS) into the crossfade: a straight line within each bar, landing on the table's values on the downbeats. */
 export function songSyncCrossfadeGainsAt(barsIn: number): { a: number; b: number } {
   const t = clamp(barsIn, 0, SONG_SYNC_CROSSFADE_BARS);

@@ -63,6 +63,14 @@ describe("handing a genre plan to the existing transition engine", () => {
     }
   });
 
+  it("marks the length it chose as the planner's own, so the two-bar overlap cap still applies to it, but not the person's", () => {
+    const adjusted = adjustPlanArgsForGenrePlan(args, genrePlan("fade", { bars: 8 }));
+    expect(adjusted.overrideIsPlanned).toBe(true);
+    expect(planTransition(adjusted).windowSec).toBeLessThanOrEqual(6);
+    const set = planArgsFromState({ ...state, crossfadeOverrideSec: 10 }, {}, current, next);
+    expect(adjustPlanArgsForGenrePlan(set, genrePlan("fade", { bars: 8 })).overrideIsPlanned).toBe(false);
+  });
+
   it("never shortens a window below two seconds, and keeps a crossfade length the person already set", () => {
     expect(adjustPlanArgsForGenrePlan(args, genrePlan("quick-cut", { bars: 0 })).overrideSec).toBeGreaterThanOrEqual(2);
     const set = planArgsFromState({ ...state, crossfadeOverrideSec: 10 }, {}, current, next);

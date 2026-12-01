@@ -21,6 +21,7 @@ import {
   planSongSync,
   sectionLabelAt,
   songSyncCrossfadeCurves,
+  songSyncHandOverTiming,
   songSyncCrossfadeGainsAt,
   songSyncLeadBeats,
   songSyncMixOutSec,
@@ -333,6 +334,28 @@ describe("the crossfade", () => {
     expect(a[a.length - 1]).toBe(0);
     expect(b[0]).toBe(0);
     expect(b[b.length - 1]).toBe(1);
+  });
+});
+
+describe("songSyncHandOverTiming", () => {
+  it("at a normal tempo the hand-over is the whole two-bar crossfade, starting at once", () => {
+    const t = songSyncHandOverTiming(120, 6);
+    expect(t.crossfadeSec).toBeCloseTo(4);
+    expect(t.handOverSec).toBeCloseTo(4);
+    expect(t.startOffsetSec).toBeCloseTo(0);
+  });
+
+  it("at a slow tempo the first song plays on alone and the hand-over is capped, still ending where the crossfade ends", () => {
+    const t = songSyncHandOverTiming(60, 6); // two bars at 60 BPM is 8 s
+    expect(t.crossfadeSec).toBeCloseTo(8);
+    expect(t.handOverSec).toBe(6);
+    expect(t.startOffsetSec).toBeCloseTo(2);
+    expect(t.startOffsetSec + t.handOverSec).toBeCloseTo(t.crossfadeSec);
+  });
+
+  it("falls back to 120 BPM when the tempo is missing", () => {
+    expect(songSyncHandOverTiming(0, 6).crossfadeSec).toBeCloseTo(4);
+    expect(songSyncHandOverTiming(NaN, 6).crossfadeSec).toBeCloseTo(4);
   });
 });
 
