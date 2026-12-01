@@ -10,12 +10,13 @@ import { ConfirmSheet, CoverArt, Sheet, Text } from "@/ui";
 import type { Track } from "@/types/music";
 
 /** One line of the sheet: a full-width, 48px-tall button. */
-function Action({ label, onClick, detail }: { label: string; onClick: () => void; detail?: string }) {
+function Action({ label, onClick, detail, disabled = false }: { label: string; onClick: () => void; detail?: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-base text-foreground hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"
+      disabled={disabled}
+      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-base text-foreground hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-60"
     >
       <span className="min-w-0">{label}</span>
       {detail && <span className="shrink-0 text-xs text-muted">{detail}</span>}
@@ -70,7 +71,8 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   };
 
   return (
-    <Sheet open={track != null} onClose={close} title={track ? (picking ? "Add to playlist" : track.title) : "Song"} bottomOffset="0px">
+    // While the "remove from playlist?" confirmation is up, an Escape is the confirmation's own: it must not also close this sheet (both listen on the document).
+    <Sheet open={track != null} onClose={() => (removingFrom ? undefined : close())} title={track ? (picking ? "Add to playlist" : track.title) : "Song"} bottomOffset="0px">
       {track && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
@@ -92,11 +94,14 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
               {playlists.length === 0 && <p className="px-3 py-2 text-sm text-muted">No playlists yet.</p>}
               {playlists.map((playlist) => {
                 const inPlaylist = playlist.tracks.some((t) => t.id === track.id);
+                // A playlist such as Spooky Music holds some songs only because their tags match its rule: there is no row to delete, so it cannot be taken out of them.
+                const byTags = inPlaylist && (playlist.autoIncludedTrackIds?.includes(track.id) ?? false);
                 return (
                   <Action
                     key={playlist.id}
                     label={playlist.name}
-                    detail={inPlaylist ? "✓ In it · tap to remove" : undefined}
+                    disabled={byTags}
+                    detail={byTags ? "✓ In it by its tags" : inPlaylist ? "✓ In it · tap to remove" : undefined}
                     onClick={() => {
                       if (inPlaylist) {
                         setRemovingFrom({ id: playlist.id, name: playlist.name });

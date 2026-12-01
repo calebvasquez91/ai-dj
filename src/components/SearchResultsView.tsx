@@ -238,7 +238,7 @@ export function SearchResultsView({ query }: { query: string }) {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 sm:p-6" aria-label="Search results">
-      <h1 className="sr-only">Results for &ldquo;{query}&rdquo;</h1>
+      {!artist && <h1 className="sr-only">Results for &ldquo;{query}&rdquo;</h1>}
       <div className="sticky top-0 z-10 -mx-4 bg-background/95 px-4 backdrop-blur sm:-mx-6 sm:px-6">
         <ChipRow label="Filter the results">
           {TABS.map((t) => (
