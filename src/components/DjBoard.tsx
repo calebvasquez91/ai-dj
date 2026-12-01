@@ -7,6 +7,7 @@ import { PAD_COUNT } from "@/lib/djBoardPads";
 import { getEligibleFX, isHalloweenFx } from "@/lib/fxAffinity";
 import { formatTime } from "@/lib/format";
 import { CloseIcon } from "@/components/Icons";
+import { Turntable } from "@/components/Turntable";
 import type { FxCategory, FxSound } from "@/types/music";
 
 const CATEGORY_FILTERS: { value: FxCategory | "all"; label: string }[] = [
@@ -34,6 +35,8 @@ interface DragState {
   y: number;
   /** The pad under the pointer, or null. */
   over: number | null;
+  /** Whether the turntable disc is under the pointer. */
+  overDisc: boolean;
 }
 
 /** The pad under a screen point, or null. */
@@ -42,6 +45,11 @@ function padAt(x: number, y: number): number | null {
   if (!el) return null;
   const n = Number(el.getAttribute("data-pad-index"));
   return Number.isInteger(n) ? n : null;
+}
+
+/** Whether the turntable disc is under a screen point. */
+function discAt(x: number, y: number): boolean {
+  return document.elementFromPoint(x, y)?.closest("[data-turntable]") != null;
 }
 
 interface DragCallbacks {
@@ -72,13 +80,13 @@ function createDragController({ onDrag, onTap }: DragCallbacks) {
     g.active = true;
     window.addEventListener("touchmove", blockScroll, { passive: false });
     if (g.source.kind === "pad") useDjBoard.getState().stopPad(g.source.pad); // a pad picked up stops sounding
-    emit({ source: g.source, label: g.label, x, y, over: padAt(x, y) });
+    emit({ source: g.source, label: g.label, x, y, over: padAt(x, y), overDisc: discAt(x, y) });
   }
 
   function move(e: PointerEvent) {
     if (!g) return;
     if (g.active && current) {
-      emit({ ...current, x: e.clientX, y: e.clientY, over: padAt(e.clientX, e.clientY) });
+      emit({ ...current, x: e.clientX, y: e.clientY, over: padAt(e.clientX, e.clientY), overDisc: discAt(e.clientX, e.clientY) });
       return;
     }
     const moved = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
@@ -102,8 +110,11 @@ function createDragController({ onDrag, onTap }: DragCallbacks) {
     const board = useDjBoard.getState();
     if (gesture.source.kind === "row") {
       if (over != null) board.assign(over, gesture.source.fxId);
-    } else if (over == null) board.clear(gesture.source.pad); // dragged off the pads: take the sound off
-    else if (over !== gesture.source.pad) board.swap(gesture.source.pad, over);
+      else if (discAt(e.clientX, e.clientY)) board.setRecord(gesture.source.fxId); // a sound dropped on the disc goes on the platter
+    } else if (over == null) {
+      if (discAt(e.clientX, e.clientY)) board.setRecord(gesture.source.fxId); // a pad dropped on the disc: its sound goes on the platter (the pad keeps it)
+      else board.clear(gesture.source.pad); // dragged off the pads: take the sound off
+    } else if (over !== gesture.source.pad) board.swap(gesture.source.pad, over);
     emit(null);
   }
 
@@ -153,6 +164,7 @@ export function DjBoard() {
   const open = useDjBoard((s) => s.open);
   const close = useDjBoard((s) => s.close);
   const pads = useDjBoard((s) => s.pads);
+  const record = useDjBoard((s) => s.record);
   const fxLibrary = useStore((s) => s.fxLibrary);
   const fxLibraryLoaded = useStore((s) => s.fxLibraryLoaded);
   const spooky = useStore((s) => s.activePlaylistTheme === "spooky");
@@ -304,6 +316,21 @@ export function DjBoard() {
               </button>
             );
           })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4">
+          <Turntable recordName={record && byId.get(record) ? byId.get(record)!.name : "Built-in record"} dropHint={drag != null && drag.overDisc} />
+          <div className="min-w-0 flex-1 basis-48 text-xs text-muted">
+            <p>
+              <span className="font-semibold text-foreground">Turntable.</span> Hold the disc and turn it to scratch: forwards plays the record forwards, backwards plays it backwards, faster turning is faster and higher, and holding it still is
+              silence. Let go of a spinning disc and it slows down by itself. Drop any sound from the list on the disc to scratch that instead. This is your own scratch; the Auto DJ still scratches on its own.
+            </p>
+            {record != null && (
+              <button type="button" onClick={() => useDjBoard.getState().setRecord(null)} className="btn-outline mt-2 !text-xs">
+                Use the built-in record
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

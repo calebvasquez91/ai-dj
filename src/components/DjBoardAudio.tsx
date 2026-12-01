@@ -4,6 +4,9 @@ import { useEffect } from "react";
 import { useStore } from "@/lib/store";
 import { useDjBoard } from "@/lib/djBoardStore";
 import { createPadPlayer, type PadAudioContext } from "@/lib/padPlayer";
+import { createPlatterPlayer, type PlatterAudioContext } from "@/lib/platterPlayer";
+import { setPlatterPlayer } from "@/lib/platterBridge";
+import { synthesizeRecord } from "@/lib/scratchPlatter";
 import { getPadOutput, setFallbackVolume } from "@/lib/padOutput";
 import { isHalloweenFx } from "@/lib/fxAffinity";
 import { SPOOKY_FX_BASE_GAIN } from "@/lib/spookyFx";
@@ -17,18 +20,26 @@ import { scaledFxGain } from "@/lib/layerMix";
  */
 export function DjBoardAudio() {
   useEffect(() => {
+    const decodeUrl = async (url: string) => {
+      const output = getPadOutput();
+      if (!output) throw new Error("no audio");
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`FX fetch failed (${res.status})`);
+      return output.ctx.decodeAudioData(await res.arrayBuffer());
+    };
     const player = createPadPlayer({
       getContext: () => (getPadOutput()?.ctx as unknown as PadAudioContext | undefined) ?? null,
       getDestination: () => getPadOutput()?.master ?? null,
       getLevel: () => scaledFxGain(SPOOKY_FX_BASE_GAIN, useStore.getState().fxLevel),
-      decode: async (url) => {
-        const output = getPadOutput();
-        if (!output) throw new Error("no audio");
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`FX fetch failed (${res.status})`);
-        return output.ctx.decodeAudioData(await res.arrayBuffer());
-      },
+      decode: decodeUrl,
     });
+    // The turntable disc: its own voice, on the same output as the pads. Handed to the disc on the board through platterBridge.
+    const platter = createPlatterPlayer({
+      getContext: () => (getPadOutput()?.ctx as unknown as PlatterAudioContext | undefined) ?? null,
+      getDestination: () => getPadOutput()?.master ?? null,
+      getLevel: () => scaledFxGain(SPOOKY_FX_BASE_GAIN, useStore.getState().fxLevel),
+    });
+    setPlatterPlayer(platter);
 
     /** The FX sound for a pad or list row, only while the playlist may use it (a Halloween sound only in Spooky Music, never elsewhere: lib/fxAffinity.ts). */
     const usableFx = (fxId: string | null | undefined) => {
@@ -47,10 +58,47 @@ export function DjBoardAudio() {
       }
     };
 
+    /** The record on the disc: the FX sound dropped on it (while the playlist may use it), else the built-in one. Loaded once the board is open, like the pads' sounds. */
+    let recordLoaded: string | null | undefined;
+    let recordRequest = 0;
+    const syncRecord = async () => {
+      const board = useDjBoard.getState();
+      if (!board.open) return;
+      const output = getPadOutput();
+      if (!output) return;
+      const fx = usableFx(board.record);
+      const wanted = fx?.id ?? null;
+      if (recordLoaded === wanted) return;
+      const mine = ++recordRequest;
+      if (fx) {
+        try {
+          const buffer = await decodeUrl(fx.sourceUrl);
+          if (mine !== recordRequest) return; // another record was asked for while this one decoded
+          const mono = new Float32Array(buffer.length);
+          for (let c = 0; c < buffer.numberOfChannels; c++) {
+            const data = buffer.getChannelData(c);
+            for (let i = 0; i < data.length; i++) mono[i] += data[i] / buffer.numberOfChannels;
+          }
+          platter.setRecord(mono, buffer.sampleRate);
+          recordLoaded = wanted;
+          return;
+        } catch {
+          // a sound that will not load: the disc keeps the built-in record
+        }
+      }
+      if (mine !== recordRequest) return;
+      platter.setRecord(synthesizeRecord(output.ctx.sampleRate), output.ctx.sampleRate);
+      recordLoaded = null;
+    };
+
     setFallbackVolume(useStore.getState().volume);
     const unsubscribeBoard = useDjBoard.subscribe((state, prev) => {
-      if (prev.open && !state.open) player.stop(); // closing the board stops what it started: a long sound must not play on with nothing on screen to stop it
+      if (prev.open && !state.open) {
+        player.stop(); // closing the board stops what it started: a long sound must not play on with nothing on screen to stop it
+        platter.stop();
+      }
       if (state.pads !== prev.pads || state.open !== prev.open) syncPadSounds();
+      if (state.record !== prev.record || state.open !== prev.open) void syncRecord();
       if (state.trigger.seq !== prev.trigger.seq) {
         const fx = usableFx(state.pads[state.trigger.pad]);
         if (fx) void player.pressPad(state.trigger.pad, fx.id, fx.sourceUrl);
@@ -59,18 +107,27 @@ export function DjBoardAudio() {
         const fx = usableFx(state.preview.fxId);
         if (fx) void player.preview(fx.id, fx.sourceUrl);
       }
-      if (state.stop.seq !== prev.stop.seq) player.stop(state.stop.pad);
+      if (state.stop.seq !== prev.stop.seq) {
+        player.stop(state.stop.pad);
+        if (state.stop.pad == null) platter.stop();
+      }
     });
     // The FX library arrives after the pads are read, and the playlist can change what may be used: decode again then.
     const unsubscribeStore = useStore.subscribe((state, prev) => {
       if (state.volume !== prev.volume) setFallbackVolume(state.volume);
-      if (state.fxLibrary !== prev.fxLibrary || state.activePlaylistTheme !== prev.activePlaylistTheme) syncPadSounds();
+      if (state.fxLibrary !== prev.fxLibrary || state.activePlaylistTheme !== prev.activePlaylistTheme) {
+        syncPadSounds();
+        void syncRecord();
+      }
     });
     syncPadSounds();
+    void syncRecord();
     return () => {
       unsubscribeBoard();
       unsubscribeStore();
       player.stop();
+      platter.stop();
+      setPlatterPlayer(null);
     };
   }, []);
   return null;

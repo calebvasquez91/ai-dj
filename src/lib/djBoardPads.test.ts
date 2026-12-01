@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { PAD_COUNT, assignPad, clearPad, emptyPads, parsePads, prunePads, swapPads } from "./djBoardPads";
+import { PAD_COUNT, assignPad, clearPad, emptyPads, parsePads, parseRecord, prunePads, swapPads } from "./djBoardPads";
+
+describe("the turntable disc's record", () => {
+  it("reads a saved sound id back, and the built-in record (null) for nothing, nonsense or the wrong type", () => {
+    expect(parseRecord(JSON.stringify("fx-1"))).toBe("fx-1");
+    expect(parseRecord(null)).toBeNull();
+    expect(parseRecord("")).toBeNull();
+    expect(parseRecord("not json")).toBeNull();
+    expect(parseRecord("5")).toBeNull();
+    expect(parseRecord('["a"]')).toBeNull();
+    expect(parseRecord('""')).toBeNull();
+  });
+});
 
 describe("the DJ board's pads", () => {
   it("starts with PAD_COUNT empty pads, at least four", () => {

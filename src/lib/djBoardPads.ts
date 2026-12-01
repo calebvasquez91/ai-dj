@@ -7,6 +7,20 @@ export const PAD_COUNT = 4;
 /** Where this browser remembers the pads. */
 export const PAD_STORAGE_KEY = "ai-dj:dj-board-pads";
 
+/** Where this browser remembers which FX sound is on the turntable disc (absent: the built-in record). */
+export const RECORD_STORAGE_KEY = "ai-dj:dj-board-record";
+
+/** Reads the saved record back: a sound id, or null for the built-in record. */
+export function parseRecord(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return typeof v === "string" && v !== "" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** One entry per pad: an FX sound id, or null for an empty pad. */
 export type Pads = (string | null)[];
 
