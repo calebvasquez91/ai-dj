@@ -3,6 +3,7 @@
 import { GENRE_TRANSITIONS_ENABLED } from "@/lib/featureFlags";
 import { planMatchesPair } from "@/lib/genrePlanApply";
 import { useStore } from "@/lib/store";
+import { genreOverlapNote } from "@/lib/transitionPlanner";
 
 const DECIDED: Record<string, string> = { local: "DJ", claude: "DJ (asked Claude)", "local-fallback": "DJ (Claude did not answer in time)" };
 
@@ -15,6 +16,7 @@ export function GenreTransitionReadout() {
   const genrePlan = useStore((s) => s.genrePlan);
   const currentId = useStore((s) => s.currentTrack?.id);
   const nextId = useStore((s) => s.queue[0]?.id);
+  const crossfadeSet = useStore((s) => s.crossfadeOverrideSec != null);
   if (!GENRE_TRANSITIONS_ENABLED || !currentId || !nextId || !planMatchesPair(genrePlan, currentId, nextId)) return null;
   const p = genrePlan!;
   const { plan } = p;
@@ -22,6 +24,7 @@ export function GenreTransitionReadout() {
     <section className="card p-3 flex flex-col gap-1.5" aria-label="Genre-aware transition">
       <h3 className="text-xs font-semibold text-muted uppercase tracking-wide">Genre-aware transition</h3>
       <p className="text-sm break-words">{p.readout}</p>
+      {genreOverlapNote(plan.style, crossfadeSet) && <p className="text-xs text-muted">{genreOverlapNote(plan.style, crossfadeSet)}</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
         <dt className="text-muted">Genres</dt>
         <dd>{plan.genrePair.a} → {plan.genrePair.b}</dd>

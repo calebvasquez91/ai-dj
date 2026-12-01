@@ -301,12 +301,19 @@ export function resolveTransition(trackA: PlannerTrack, trackB: PlannerTrack, re
 }
 
 /** The one-line readout: "Hip-Hop to R&B: quick-cut with echo-out. Reason: tempo gap of 14 BPM." */
+/**
+ * A note for the genre readout about how long the two songs actually overlap, or null when there is nothing to add. The engine holds the overlap of an
+ * automatic blend to two bars (3 to 6 s) whatever length the style names (a Song Sync morph comes first, then that overlap), so a long or medium blend would
+ * otherwise promise 8 to 32 bars. A Crossfade length the person set is theirs and is not held to it, so with one set the note is left out.
+ */
+export function genreOverlapNote(style: string, crossfadeSet: boolean): string | null {
+  if (crossfadeSet) return null;
+  return style === "long-blend" || style === "medium-blend" ? "The two songs overlap for two bars at most." : null;
+}
+
 export function describeGenrePlan(plan: Pick<GenreTransitionPlan, "style" | "tools" | "reason" | "genrePair">): string {
   const toolNames: Record<TransitionTool, string> = { scratch: "scratch", stutter: "stutter", roll: "roll", eq: "EQ", echo: "echo-out", instrumentalBridge: "instrumental bridge" };
   const tools = plan.tools.filter((t) => STYLE_TOOL[plan.style] !== t).map((t) => toolNames[t]);
   const withTools = tools.length > 0 ? ` with ${tools.join(" and ")}` : "";
-  // The engine holds the overlap of an automatic blend to two bars (3 to 6 s), whatever length the style names, so say so rather than promise 16 to 32 bars. (With Song Sync on the tempo morph comes first, and a
-  // Crossfade length the person set is theirs, so this says what the overlap is held to, not how long the whole mix takes.)
-  const heldToTwoBars = plan.style === "long-blend" || plan.style === "medium-blend" ? " (the overlap is held to two bars)" : "";
-  return `${plan.genrePair.a} to ${plan.genrePair.b}: ${plan.style}${heldToTwoBars}${withTools}. Reason: ${plan.reason}.`;
+  return `${plan.genrePair.a} to ${plan.genrePair.b}: ${plan.style}${withTools}. Reason: ${plan.reason}.`;
 }

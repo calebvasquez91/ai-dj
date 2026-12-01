@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GENRE_TRANSITIONS, type TransitionStyle, type TransitionTool } from "./genreTransitions";
-import { describeGenrePlan, rankTransitions, resolveTransition, type PlannerSyncReport, type PlannerTrack } from "./transitionPlanner";
+import { describeGenrePlan, genreOverlapNote, rankTransitions, resolveTransition, type PlannerSyncReport, type PlannerTrack } from "./transitionPlanner";
 
 const tagged = (genre: string): PlannerTrack => ({ genreTags: [{ genre, source: "file-tags", confidence: 0.9, updatedAt: 0 }] });
 const ALL_TOOLS = new Set<TransitionTool>(["scratch", "stutter", "roll", "eq", "echo", "instrumentalBridge"]);
@@ -184,11 +184,11 @@ describe("resolveTransition: the plan itself", () => {
     expect(describeGenrePlan(plan)).toBe("Hip-Hop to R&B: quick-cut with echo-out. Reason: tempo gap of 14 BPM.");
   });
 
-  it("says a long or medium blend overlaps for two bars at most, since the engine holds an automatic blend to that", () => {
-    const plan = resolveTransition(tagged("Electronic"), tagged("Electronic"), report(), undefined, { enabledTools: ALL_TOOLS });
-    expect(plan.style).toBe("long-blend");
-    expect(describeGenrePlan(plan)).toContain("long-blend (the overlap is held to two bars)");
-    expect(describeGenrePlan({ ...plan, style: "quick-cut" })).not.toContain("two-bar");
+  it("notes that a long or medium blend overlaps for two bars at most, unless the person set a Crossfade length", () => {
+    expect(genreOverlapNote("long-blend", false)).toMatch(/two bars/);
+    expect(genreOverlapNote("medium-blend", false)).toMatch(/two bars/);
+    expect(genreOverlapNote("long-blend", true)).toBeNull(); // their setting means what it says
+    for (const style of ["short-blend", "quick-cut", "echo-out", "fade", "bass-swap"]) expect(genreOverlapNote(style, false)).toBeNull();
   });
 
   it("is pure: the same inputs give the same plan", () => {
