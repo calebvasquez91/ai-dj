@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOLD_TO_PICK_MS, PAD_COUNT, assignPad, clearPad, emptyPads, filterSounds, padOfSound, parsePads, parseRecord, prunePads, recordLabel, swapPads } from "./djBoardPads";
+import { HOLD_TO_PICK_MS, PAD_COUNT, assignPad, clearPad, emptyPads, filterSounds, parsePads, parseRecord, prunePads, recordLabel, swapPads } from "./djBoardPads";
 
 describe("the turntable disc's record", () => {
   it("reads a saved sound id back, and the built-in record (null) for nothing, nonsense or the wrong type", () => {
@@ -135,11 +135,6 @@ describe("the list of sounds shown when a pad is held", () => {
     const copy = [...library];
     filterSounds(library, "all", "");
     expect(library).toEqual(copy);
-  });
-
-  it("says which pad holds a sound", () => {
-    expect(padOfSound(["x", null, "y", null], "y")).toBe(2);
-    expect(padOfSound(["x", null, "y", null], "z")).toBe(-1);
   });
 
   it("holds a pad for a moment, not a tap", () => {

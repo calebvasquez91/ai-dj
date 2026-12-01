@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useDjBoard } from "@/lib/djBoardStore";
-import { HOLD_CANCEL_PX, HOLD_TO_PICK_MS, PAD_COUNT, padOfSound, recordLabel } from "@/lib/djBoardPads";
+import { HOLD_CANCEL_PX, HOLD_TO_PICK_MS, PAD_COUNT, recordLabel } from "@/lib/djBoardPads";
 import { getEligibleFX, isHalloweenFx } from "@/lib/fxAffinity";
 import { CloseIcon } from "@/components/Icons";
 import { SoundPicker } from "@/components/SoundPicker";
@@ -15,6 +15,9 @@ type PickerTarget = { kind: "pad"; pad: number } | { kind: "disc" };
 
 /** How long the Reset all button waits for its second press (ms). */
 const RESET_CONFIRM_MS = 3000;
+
+/** How long after a hold opened the list the click that follows the release is still ignored (ms). */
+const HELD_CLICK_WINDOW_MS = 600;
 
 /**
  * The DJ board: a bank of pads you play by hand, opened by the FX button. Press a pad to play its sound, and press it again and again to stutter it (every press starts it over, it is
@@ -40,8 +43,16 @@ export function DjBoard() {
   const lastKeyAt = useRef(0);
   /** The hold in progress on a pad: its timer and where the press began. */
   const hold = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  /** Set when a hold opened the list, so the click that follows the release is not taken as a tap. */
+  /** Set when a hold opened the list, so the click that follows the release is not taken as a tap. It clears itself shortly after, so it can never swallow a later click that has no press before it (voice control). */
   const heldOpened = useRef(false);
+  const heldOpenedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const markHeldOpened = () => {
+    heldOpened.current = true;
+    if (heldOpenedTimer.current) clearTimeout(heldOpenedTimer.current);
+    heldOpenedTimer.current = setTimeout(() => {
+      heldOpened.current = false;
+    }, HELD_CLICK_WINDOW_MS);
+  };
 
   // The saved pads are read once the page is up, and dropped when their sound has left the library.
   useEffect(() => useDjBoard.getState().load(), []);
@@ -56,7 +67,13 @@ export function DjBoard() {
     if (hold.current) clearTimeout(hold.current.timer);
     hold.current = null;
   };
-  useEffect(() => cancelHold, []);
+  useEffect(
+    () => () => {
+      cancelHold();
+      if (heldOpenedTimer.current) clearTimeout(heldOpenedTimer.current);
+    },
+    []
+  );
 
   // The Reset all button asks twice: the first press arms it, the second (within RESET_CONFIRM_MS) clears the board.
   useEffect(() => {
@@ -163,7 +180,6 @@ export function DjBoard() {
               <button
                 key={i}
                 type="button"
-                data-pad-index={i}
                 data-no-swipe=""
                 aria-label={filled ? `Pad ${i + 1}: ${name ?? "sound"}. Hold to change the sound.` : `Pad ${i + 1}: empty. Hold to choose a sound.`}
                 aria-disabled={filled && !usable ? true : undefined}
@@ -177,7 +193,7 @@ export function DjBoard() {
                     y: e.clientY,
                     timer: setTimeout(() => {
                       hold.current = null;
-                      heldOpened.current = true;
+                      markHeldOpened();
                       openPickerForPad(i);
                     }, HOLD_TO_PICK_MS),
                   };
@@ -206,7 +222,7 @@ export function DjBoard() {
                   // A right click, or the long press some phones turn into one: the same as holding the pad.
                   e.preventDefault();
                   cancelHold();
-                  heldOpened.current = true;
+                  markHeldOpened();
                   openPickerForPad(i);
                 }}
                 onKeyDown={(e) => {
@@ -245,7 +261,7 @@ export function DjBoard() {
                   setPressed(i);
                   setTimeout(() => setPressed((p) => (p === i ? null : p)), 150);
                 }}
-                className={`relative flex min-h-24 min-w-0 touch-none select-none flex-col overflow-hidden items-center justify-center gap-1 rounded-card border-2 p-2 text-center text-sm transition-transform ${
+                className={`relative flex min-h-24 min-w-0 touch-none select-none [-webkit-touch-callout:none] flex-col overflow-hidden items-center justify-center gap-1 rounded-card border-2 p-2 text-center text-sm transition-transform ${
                   isTarget ? "border-accent bg-accent/20" : filled ? "border-accent-purple/60 bg-surface-raised" : "border-dashed border-border/40 bg-surface-raised/50"
                 } ${pressed === i ? "scale-95 shadow-[0_0_14px_var(--accent-purple)]" : ""} ${filled && !usable ? "opacity-50" : ""}`}
               >
@@ -299,9 +315,10 @@ export function DjBoard() {
           loaded={fxLibraryLoaded}
           currentId={pickerCurrent}
           taggedAs={(fxId) => {
-            const onPad = padOfSound(pads, fxId);
-            if (picker.kind === "pad") return onPad >= 0 && onPad !== picker.pad ? `Pad ${onPad + 1}` : null;
-            return onPad >= 0 ? `Pad ${onPad + 1}` : null;
+            const onPad = pads.indexOf(fxId);
+            // A sound sits on one pad at a time, so picking one that is on another pad takes it off that pad: say so.
+            if (picker.kind === "pad") return onPad >= 0 && onPad !== picker.pad ? `On Pad ${onPad + 1} (moves here)` : null;
+            return onPad >= 0 ? `On Pad ${onPad + 1}` : null;
           }}
           onPick={(fxId) => {
             if (picker.kind === "pad") useDjBoard.getState().assign(picker.pad, fxId);

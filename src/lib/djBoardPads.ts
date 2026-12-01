@@ -111,11 +111,6 @@ export function filterSounds<T extends PickableSound>(sounds: readonly T[], cate
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Which pad holds a sound, or -1. */
-export function padOfSound(pads: Pads, fxId: string): number {
-  return pads.indexOf(fxId);
-}
-
 /**
  * Empties the pads whose sound is no longer in the library (it was deleted), once the library is known. An EMPTY library is taken to mean it did not load (the store marks the
  * FX library loaded even after a failed request), so it empties nothing: a bad connection must not cost anyone their layout.

@@ -46,7 +46,6 @@ export function Turntable({ recordName }: TurntableProps) {
   return (
     <div className="flex flex-col items-center gap-2">
       <div
-        data-turntable=""
         data-no-swipe=""
         role="application"
         aria-roledescription="turntable disc"

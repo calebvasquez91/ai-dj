@@ -47,10 +47,33 @@ export function SoundPicker({ forWhat, sounds, loaded, currentId, taggedAs, onPi
   const dialogRef = useRef<HTMLDivElement>(null);
   const list = useMemo(() => filterSounds(sounds, category, query), [sounds, category, query]);
 
-  // Focus the dialog itself (not the search box, which would raise a phone's keyboard over the list).
+  // Focus the dialog itself (not the search box, which would raise a phone's keyboard over the list), and give focus back to what opened it when it closes.
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogRef.current?.focus();
+    return () => {
+      if (opener && opener.isConnected) opener.focus();
+    };
   }, []);
+
+  // Tab stays inside the dialog (it is modal): from the last control it wraps to the first, and back.
+  const keepTabInside = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab") return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusable = [...dialog.querySelectorAll<HTMLElement>("button, input, [href], [tabindex]:not([tabindex='-1'])")].filter((el) => !el.hasAttribute("disabled"));
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === dialog)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   return (
     <>
@@ -61,6 +84,7 @@ export function SoundPicker({ forWhat, sounds, loaded, currentId, taggedAs, onPi
         aria-modal="true"
         aria-label={`Choose a sound for ${forWhat}`}
         tabIndex={-1}
+        onKeyDown={keepTabInside}
         data-no-swipe=""
         className="fixed left-1/2 top-1/2 z-[66] flex max-h-[min(80dvh,34rem)] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-card bg-surface p-4 shadow-elevate-lg outline-none"
       >
