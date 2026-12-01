@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useGenreClient } from "@/lib/genreClient";
 import { SEED_RADIO_ENABLED } from "@/lib/featureFlags";
@@ -14,9 +14,10 @@ function Action({ label, onClick, detail, disabled = false }: { label: string; o
   return (
     <button
       type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-base text-foreground hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-60"
+      onClick={disabled ? undefined : onClick}
+      // aria-disabled, not disabled: a disabled button leaves the tab order, so a keyboard or screen-reader user would never reach the row to hear why it is greyed.
+      aria-disabled={disabled || undefined}
+      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-base text-foreground hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-default aria-disabled:opacity-60 aria-disabled:hover:bg-transparent"
     >
       <span className="min-w-0">{label}</span>
       {detail && <span className="shrink-0 text-xs text-muted">{detail}</span>}
@@ -56,12 +57,24 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   const [pickingFor, setPickingFor] = useState<string | null>(null);
   const picking = track != null && pickingFor === track.id;
 
-  const close = () => {
+  // `close` and the sheet's own onClose are kept the same function across renders: the design-system Sheet re-runs its open effect (and takes focus back to its panel) whenever its onClose changes.
+  const onCloseRef = useRef(onClose);
+  const removingRef = useRef(removingFrom);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    removingRef.current = removingFrom;
+  });
+  const close = useCallback(() => {
     if (doneTimer.current) clearTimeout(doneTimer.current);
     setDone(null);
     setPickingFor(null);
-    onClose();
-  };
+    onCloseRef.current();
+  }, []);
+  // While the "remove from playlist?" confirmation is up, an Escape is the confirmation's own: it must not also close this sheet (both listen on the document).
+  const closeSheet = useCallback(() => {
+    if (removingRef.current) return;
+    close();
+  }, [close]);
 
   /** Shows what was done, then closes the sheet. */
   const finish = (message: string) => {
@@ -71,8 +84,7 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   };
 
   return (
-    // While the "remove from playlist?" confirmation is up, an Escape is the confirmation's own: it must not also close this sheet (both listen on the document).
-    <Sheet open={track != null} onClose={() => (removingFrom ? undefined : close())} title={track ? (picking ? "Add to playlist" : track.title) : "Song"} bottomOffset="0px">
+    <Sheet open={track != null} onClose={closeSheet} title={track ? (picking ? "Add to playlist" : track.title) : "Song"} bottomOffset="0px">
       {track && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
