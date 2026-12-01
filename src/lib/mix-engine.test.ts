@@ -1024,7 +1024,8 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(outCurve[Math.floor(outCurve.length * 0.8)]).toBeLessThan(equalPowerCurves().outCurve[Math.floor(outCurve.length * 0.8)]);
   });
 
-  const forcedArgs = (id: string, bpm: number, overrideSec?: number) => {
+  // `byGenre`: the pin is the planner's (the person did not pick it by name), so the overlap cap applies to it.
+  const forcedArgs = (id: string, bpm: number, overrideSec?: number, byGenre = true) => {
     const a = makeAnalysis({ bpm, bpmConfidence: 0.9 });
     return {
       current: { track: makeTrack("a", 240), analysis: a },
@@ -1033,9 +1034,10 @@ describe("how long two songs may overlap (the first song must be out soon after 
       overrideSec,
       djMode: "auto" as const,
       quantize: true,
+      chosenByGenre: byGenre,
     };
   };
-  const forced = (id: string, bpm: number, overrideSec?: number) => planTransition(forcedArgs(id, bpm, overrideSec));
+  const forced = (id: string, bpm: number, overrideSec?: number, byGenre = true) => planTransition(forcedArgs(id, bpm, overrideSec, byGenre));
 
   it("every plain-overlap transition has a window of at most two bars (3 to 6 s) and the quick-out hand-over", () => {
     const ids = transitions.filter((t) => QUICK_OUT_CATEGORIES.has(t.category)).map((t) => t.id);
@@ -1083,6 +1085,13 @@ describe("how long two songs may overlap (the first song must be out soon after 
     const persons = planTransition({ ...forcedArgs("phrase-blend", 128), overrideSec: 16 });
     expect(persons.handOver).toBe("equal-power");
     expect(persons.windowSec).toBeCloseTo(16);
+  });
+
+  it("a transition the person pinned by name keeps the length it is named for", () => {
+    const plan = forced("long-blend", 128, undefined, false);
+    expect(plan.transitionId).toBe("long-blend");
+    expect(plan.handOver).toBe("equal-power");
+    expect(plan.windowSec).toBeGreaterThan(MAX_OVERLAP_SEC);
   });
 
   it("the person's own crossfade length is honoured, not cut to two bars", () => {

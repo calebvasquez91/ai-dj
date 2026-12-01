@@ -3071,7 +3071,7 @@ export function DualDeckStage() {
       const ctx = audioCtxRef.current;
       const toNodes = deckNodesRef.current[s.toDeckId];
       if (!ctx || !toNodes || s.tXfWallMs == null) return;
-      const { crossfadeSec, handOverSec, startOffsetSec } = songSyncHandOverTiming(s.plan.bpmTo, MAX_OVERLAP_SEC);
+      const { handOverSec, startOffsetSec } = songSyncHandOverTiming(s.plan.bpmTo, MAX_OVERLAP_SEC);
       const delaySec = Math.max(0.01, (s.tXfWallMs - nowMs) / 1000);
       const t0 = ctx.currentTime + delaySec + startOffsetSec;
       const curves = songSyncCrossfadeCurves();
@@ -3082,8 +3082,8 @@ export function DualDeckStage() {
       toNodes.gain.gain.setValueAtTime(0, ctx.currentTime);
       toNodes.gain.gain.setValueCurveAtTime(curves.b, t0, handOverSec);
       s.crossfadeScheduled = true;
-      s.crossfadeStartMs = nowMs + delaySec * 1000;
-      s.crossfadeEndMs = s.crossfadeStartMs + crossfadeSec * 1000;
+      s.crossfadeStartMs = nowMs + (delaySec + startOffsetSec) * 1000; // when the hand-over itself starts, so the board says "crossfading" only once both songs can be heard
+      s.crossfadeEndMs = s.crossfadeStartMs + handOverSec * 1000;
     }
 
     function songSyncTick() {

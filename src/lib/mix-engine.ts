@@ -944,7 +944,8 @@ export function planTransition({
   const minWindowSec = MIN_WINDOW_SEC_BY_CATEGORY[transition.category];
   // A plain overlap is held to two bars (overlapSecFor), unless the person chose the crossfade length: their setting means what it says. A length the genre planner chose is still held to it.
   const personsOwnSec = overrideSec != null && !overrideIsPlanned;
-  const quickOut = !personsOwnSec && QUICK_OUT_CATEGORIES.has(transition.category);
+  // A transition the person pinned by name (Long Blend) keeps the length it is named for.
+  const quickOut = !personsOwnSec && !wasForced && QUICK_OUT_CATEGORIES.has(transition.category);
   const plainWindowSec =
     overrideSec != null
       ? clamp(overrideSec, MIN_CROSSFADE_SEC, MAX_CROSSFADE_SEC)
