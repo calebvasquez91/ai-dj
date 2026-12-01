@@ -94,21 +94,20 @@ import {
 } from "@/lib/vocalMashup";
 import { INITIAL_AUTO_FX_STATE, decideAutoFx, type AutoFxState } from "@/lib/autoFx";
 import { effectiveAutoFxChoice } from "@/lib/autoFxSettings";
-import { FX_LOAD_IDLE, beginFxRequest, finishFxRequest, pressFx, resetFxLoad, type FxLoadState } from "@/lib/fxLayer";
+import { FX_LOAD_IDLE, beginFxRequest, finishFxRequest, resetFxLoad, type FxLoadState } from "@/lib/fxLayer";
 import { energyProfileFromPeaks } from "@/lib/energyProfile";
 import { getEligibleFX, isHalloweenFx } from "@/lib/fxAffinity";
 import { requestFxPlan } from "@/lib/fxPlanClient";
+import { clearEngineOutput, setEngineOutput } from "@/lib/padOutput";
 import { nextFxToSchedule, type PlannedFx } from "@/lib/fxScheduler";
 import { songMapMatchesBpm } from "@/lib/phrase-align";
 import { requestLoopPick } from "@/lib/loopApi";
 import {
   SPOOKY_FX_BASE_GAIN,
   SPOOKY_FX_CACHE_MAX,
-  SPOOKY_FX_MAX_SEC,
   decideSpookyFx,
   pickRandomFx,
   effectsPool,
-  noEffectsReason,
   spookyMoment,
   type SpookyFxState,
 } from "@/lib/spookyFx";
@@ -1281,6 +1280,7 @@ export function DualDeckStage() {
     audioCtxRef.current = graph.ctx;
     masterGainRef.current = graph.masterGain;
     deckNodesRef.current = graph.decks;
+    setEngineOutput(graph.ctx, graph.masterGain); // the DJ board's pads play through this graph while a song is loaded (lib/padOutput.ts)
 
     return () => {
       // Intentionally does not close the AudioContext or clear
@@ -1290,6 +1290,7 @@ export function DualDeckStage() {
       audioCtxRef.current = null;
       deckNodesRef.current = { A: null, B: null };
       masterGainRef.current = null;
+      clearEngineOutput();
     };
   }, []);
 
@@ -1825,42 +1826,6 @@ export function DualDeckStage() {
       } catch {
         // already stopped — harmless
       }
-    }
-
-    /** The player-bar FX button: a random Effects sound now (in any playlist), or a note on screen saying why not. */
-    async function onFxButton() {
-      const state = useStore.getState();
-      // Toggle: pressing FX while its sound is playing (or still loading) stops it with a short fade instead of stacking another.
-      const press = pressFx(fxLoadRef.current, fxLayerRef.current != null);
-      fxLoadRef.current = press.state;
-      if (press.action === "stop") {
-        stopFxLayer(FX_STOP_FADE_SEC);
-        return;
-      }
-      if (!state.fxLibraryLoaded) {
-        state.reportSyncError("FX are still loading — try again in a moment.");
-        return;
-      }
-      if (effectsPoolNow().length === 0) {
-        const spooky = state.activePlaylistTheme === "spooky";
-        const reason = noEffectsReason(getEligibleFX(state.fxLibrary, spooky));
-        const hasEffectsHere = state.fxLibrary.some((fx) => fx.category === "effect");
-        state.reportSyncError(
-          reason === "none" && hasEffectsHere
-            ? spooky
-              ? "Spooky Music only plays Halloween effects — tag an Effects sound Halloween or Spooky in the FX Library tab."
-              : "Your Effects sounds are all Halloween ones, which play only in Spooky Music."
-            : reason === "none"
-              ? "No effects yet — upload sounds in the FX Library tab and set their category to Effects."
-            : reason === "unusable"
-              ? `Your Effects sounds are empty or longer than ${SPOOKY_FX_MAX_SEC}s — add shorter ones.`
-              : "None of your effects would load — check those files in the FX Library tab."
-        );
-        return;
-      }
-      const result = await playRandomFx();
-      if (result === "no-audio") state.reportSyncError("Press play first, then try the effect again.");
-      else if (result === "failed") state.reportSyncError("Couldn't load that effect — try again.");
     }
 
     /** Called every tick: when Auto FX is on and playback has just entered an energy peak or valley of the current track (lib/autoFx.ts), plays the effect chosen for it. Tracks the zone silently otherwise (and during transitions), so nothing fires late. */
@@ -4761,7 +4726,6 @@ export function DualDeckStage() {
       // instead of waiting for the next 500ms tick.
       if (state.ambienceLevel !== prevState.ambienceLevel) applyAmbientDuck();
       if (state.fxLevel !== prevState.fxLevel) applyFxLevel();
-      if (state.fxRequestId !== prevState.fxRequestId) void onFxButton();
       // Beat Jump — an instant, no-restart nudge on the active deck. Only
       // meaningful for a real, currently-analyzed local track; silently
       // no-ops otherwise (matches loop-roll's own "untrustworthy data just

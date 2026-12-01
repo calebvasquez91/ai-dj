@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useStore } from "@/lib/store";
+import { useDjBoard } from "@/lib/djBoardStore";
 import { formatTime } from "@/lib/format";
 import { DualDeckStage } from "@/components/DualDeckStage";
 import { YouTubeDeckStage } from "@/components/YouTubeDeckStage";
@@ -31,7 +32,8 @@ export function PlayerBar() {
   const volume = useStore((s) => s.volume);
   const setVolume = useStore((s) => s.setVolume);
   const autoDjEnabled = useStore((s) => s.autoDjEnabled);
-  const requestFx = useStore((s) => s.requestFx);
+  const djBoardOpen = useDjBoard((s) => s.open);
+  const toggleDjBoard = useDjBoard((s) => s.toggle);
   const fxLayerActive = useStore((s) => s.fxLayerActive);
   const setAutoDj = useStore((s) => s.setAutoDj);
   const currentTimeSec = useStore((s) => s.currentTimeSec);
@@ -190,19 +192,15 @@ export function PlayerBar() {
       <div className="max-tablet:hidden flex flex-wrap items-center gap-x-1 gap-y-1 sm:gap-x-2 justify-between min-[850px]:justify-end short-landscape:justify-end w-full min-[850px]:w-auto short-landscape:w-auto shrink-0">
         <button
           type="button"
-          onClick={() => requestFx()}
-          aria-pressed={fxLayerActive}
+          onClick={toggleDjBoard}
+          aria-pressed={djBoardOpen}
           className={`btn-icon transition-all ${
-            fxLayerActive
+            djBoardOpen || fxLayerActive
               ? "bg-accent-purple text-white shadow-[0_0_12px_var(--accent-purple)]"
               : "text-accent-purple/60 hover:text-accent-pink"
           }`}
           aria-label="FX"
-          title={
-            fxLayerActive
-              ? "FX playing — press again to stop it"
-              : "FX — play a random sound from your FX Library's Effects category (press again while it plays to stop it)"
-          }
+          title="FX — open the DJ board: drag your FX sounds onto the pads and play them by hand"
         >
           <span aria-hidden="true" className="text-sm font-bold leading-none">FX</span>
         </button>

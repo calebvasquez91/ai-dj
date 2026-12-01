@@ -20,6 +20,8 @@ import { NowPlayingView } from "@/components/NowPlayingView";
 import { QueuePanel } from "@/components/QueuePanel";
 import { DeckView } from "@/components/DeckView";
 import { Mixer } from "@/components/Mixer";
+import { DjBoard } from "@/components/DjBoard";
+import { DjBoardAudio } from "@/components/DjBoardAudio";
 import { KeyboardShortcuts } from "@/components/KeyboardShortcuts";
 import { BackgroundAudio } from "@/components/BackgroundAudio";
 import { PlayStatsReporter } from "@/components/PlayStatsReporter";
@@ -70,6 +72,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <NowPlayingView />
       <DeckView />
       <Mixer />
+      <DjBoard />
+      <DjBoardAudio />
       <FeedbackPrompt />
       </FeedbackOwnerProvider>
     </AuthSessionProvider>

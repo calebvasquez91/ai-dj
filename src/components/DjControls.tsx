@@ -1,6 +1,7 @@
 "use client";
 
 import { useStore } from "@/lib/store";
+import { useDjBoard } from "@/lib/djBoardStore";
 import { genreFamilies } from "@/data/styles";
 import type { DjSetMode } from "@/lib/mix-engine";
 import { CROSSFADE_PRESETS, DJ_MODES } from "@/components/PlayerBar";
@@ -17,7 +18,8 @@ export function DjControls() {
   const queue = useStore((s) => s.queue);
   const isTransitioning = useStore((s) => s.isTransitioning);
   const requestMixNow = useStore((s) => s.requestMixNow);
-  const requestFx = useStore((s) => s.requestFx);
+  const djBoardOpen = useDjBoard((s) => s.open);
+  const toggleDjBoard = useDjBoard((s) => s.toggle);
   const fxLayerActive = useStore((s) => s.fxLayerActive);
   const autoDjEnabled = useStore((s) => s.autoDjEnabled);
   const setAutoDj = useStore((s) => s.setAutoDj);
@@ -35,11 +37,11 @@ export function DjControls() {
       <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
-          onClick={() => requestFx()}
-          aria-pressed={fxLayerActive}
+          onClick={toggleDjBoard}
+          aria-pressed={djBoardOpen}
           className="btn-outline min-h-11 justify-center"
-          data-active={fxLayerActive}
-          title={fxLayerActive ? "FX playing — press again to stop it" : "Play a random sound from your FX Library's Effects category"}
+          data-active={djBoardOpen || fxLayerActive}
+          title="Open the DJ board: drag your FX sounds onto the pads and play them by hand"
         >
           FX
         </button>
