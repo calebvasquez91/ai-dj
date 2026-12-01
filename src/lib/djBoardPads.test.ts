@@ -1,5 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { PAD_COUNT, assignPad, clearPad, emptyPads, parsePads, prunePads, swapPads } from "./djBoardPads";
+import { PAD_COUNT, assignPad, clearPad, emptyPads, parsePads, parseRecord, prunePads, recordLabel, swapPads } from "./djBoardPads";
+
+describe("the turntable disc's record", () => {
+  it("reads a saved sound id back, and the built-in record (null) for nothing, nonsense or the wrong type", () => {
+    expect(parseRecord(JSON.stringify("fx-1"))).toBe("fx-1");
+    expect(parseRecord(null)).toBeNull();
+    expect(parseRecord("")).toBeNull();
+    expect(parseRecord("not json")).toBeNull();
+    expect(parseRecord("5")).toBeNull();
+    expect(parseRecord('["a"]')).toBeNull();
+    expect(parseRecord('""')).toBeNull();
+  });
+});
+
+describe("the label under the turntable disc", () => {
+  const base = { record: "fx", name: "Siren", usable: true, inUse: "fx", status: "ready" as const };
+
+  it("names the sound when it is really on the platter", () => {
+    expect(recordLabel(base)).toBe("Siren");
+  });
+
+  it("says Built-in record when no sound was dropped, or the dropped one is not in the library", () => {
+    expect(recordLabel({ ...base, record: null, inUse: null })).toBe("Built-in record");
+    expect(recordLabel({ ...base, name: undefined, inUse: null })).toBe("Built-in record");
+  });
+
+  it("says so when the sound is not for this playlist, instead of naming a sound the disc is not playing", () => {
+    expect(recordLabel({ ...base, usable: false, inUse: null })).toBe("Built-in record (Siren is not for this playlist)");
+  });
+
+  it("says so when the sound would not load", () => {
+    expect(recordLabel({ ...base, inUse: null, status: "failed" })).toBe("Built-in record (Siren would not load)");
+  });
+
+  it("says it is loading while the sound decodes", () => {
+    expect(recordLabel({ ...base, inUse: null, status: "loading" })).toBe("Loading Siren\u2026");
+    expect(recordLabel({ ...base, inUse: "other", status: "ready" })).toBe("Loading Siren\u2026"); // another record is still on while this one is fetched
+  });
+});
 
 describe("the DJ board's pads", () => {
   it("starts with PAD_COUNT empty pads, at least four", () => {
