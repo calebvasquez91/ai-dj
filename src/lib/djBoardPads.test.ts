@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAD_COUNT, assignPad, clearPad, emptyPads, parsePads, parseRecord, prunePads, recordLabel, swapPads } from "./djBoardPads";
+import { HOLD_TO_PICK_MS, PAD_COUNT, assignPad, clearPad, emptyPads, filterSounds, parsePads, parseRecord, prunePads, recordLabel, swapPads } from "./djBoardPads";
 
 describe("the turntable disc's record", () => {
   it("reads a saved sound id back, and the built-in record (null) for nothing, nonsense or the wrong type", () => {
@@ -108,5 +108,37 @@ describe("the DJ board's pads", () => {
   it("empties nothing from an empty library: that is a library that failed to load, and the layout must survive it", () => {
     const pads = assignPad(assignPad(emptyPads(), 0, "a"), 1, "b");
     expect(prunePads(pads, new Set())).toBe(pads);
+  });
+});
+
+describe("the list of sounds shown when a pad is held", () => {
+  const sound = (id: string, name: string, category: string, tags: string[] = []) => ({ id, name, category, tags });
+  const library = [sound("c", "Siren", "effect", ["alarm"]), sound("a", "Air horn", "effect", ["Loud"]), sound("b", "Vinyl crackle", "background"), sound("d", "Riser", "transition", ["build"])];
+
+  it("lists every sound in name order when nothing is filtered", () => {
+    expect(filterSounds(library, "all", "").map((f) => f.id)).toEqual(["a", "d", "c", "b"]);
+  });
+
+  it("keeps only the chosen type", () => {
+    expect(filterSounds(library, "effect", "").map((f) => f.id)).toEqual(["a", "c"]);
+    expect(filterSounds(library, "loop", "")).toEqual([]);
+  });
+
+  it("matches the search words against names and tags, in any case", () => {
+    expect(filterSounds(library, "all", "  AIR ").map((f) => f.id)).toEqual(["a"]);
+    expect(filterSounds(library, "all", "alarm").map((f) => f.id)).toEqual(["c"]);
+    expect(filterSounds(library, "all", "loud").map((f) => f.id)).toEqual(["a"]);
+    expect(filterSounds(library, "effect", "vinyl")).toEqual([]);
+  });
+
+  it("does not change the library it is given", () => {
+    const copy = [...library];
+    filterSounds(library, "all", "");
+    expect(library).toEqual(copy);
+  });
+
+  it("holds a pad for a moment, not a tap", () => {
+    expect(HOLD_TO_PICK_MS).toBeGreaterThan(250);
+    expect(HOLD_TO_PICK_MS).toBeLessThan(800);
   });
 });

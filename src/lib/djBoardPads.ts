@@ -4,6 +4,12 @@
 /** How many pads the board has. */
 export const PAD_COUNT = 4;
 
+/** How long a pad is held (ms) before the list of sounds opens for it. */
+export const HOLD_TO_PICK_MS = 450;
+
+/** A press that moves this far (px) before the hold is up is not a hold. */
+export const HOLD_CANCEL_PX = 10;
+
 /** Where this browser remembers the pads. */
 export const PAD_STORAGE_KEY = "ai-dj:dj-board-pads";
 
@@ -87,6 +93,22 @@ export function swapPads(pads: Pads, a: number, b: number): Pads {
 export function clearPad(pads: Pads, index: number): Pads {
   if (!validIndex(index) || pads[index] == null) return pads;
   return pads.map((id, i) => (i === index ? null : id));
+}
+
+/** What a sound is, for the list the board shows when a pad is held. */
+export interface PickableSound {
+  id: string;
+  name: string;
+  category: string;
+  tags: readonly string[];
+}
+
+/** The sounds that match the type filter ("all" for every type) and the search words (a name or tag contains them, any case), in name order. */
+export function filterSounds<T extends PickableSound>(sounds: readonly T[], category: string, query: string): T[] {
+  const q = query.trim().toLowerCase();
+  return sounds
+    .filter((f) => (category === "all" || f.category === category) && (!q || f.name.toLowerCase().includes(q) || f.tags.some((t) => t.toLowerCase().includes(q))))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

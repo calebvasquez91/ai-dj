@@ -9,6 +9,7 @@ import {
   clampPopupToViewport,
   highlightSegments,
   searchAll,
+  searchPanelShown,
   suggestKeywords,
   type PopupRect,
   type SearchGroup,
@@ -218,6 +219,9 @@ export function TopBar() {
   // The text that was submitted (Enter or the magnifying glass): while the box still holds exactly it, no suggestions or quick results show.
   // Editing the text brings them back.
   const [submitted, setSubmitted] = useState<string | null>(null);
+  // The text the box held when a result was chosen (a song, a playlist, "see all", a suggestion): while the box still holds exactly it the dropdown stays down, even on the
+  // phone's Search page, where it otherwise stays up. Typing, or tapping back into the box, brings it back.
+  const [chosenAt, setChosenAt] = useState<string | null>(null);
   // Set once an arrow key has picked a row, so Enter opens that row; without it Enter submits the search.
   const arrowedRef = useRef(false);
   const [recents, setRecents] = useState<string[]>([]);
@@ -295,9 +299,10 @@ export function TopBar() {
   const { rows, headerAt } = useMemo(() => buildRows(groups), [groups]);
   const hasQuery = deferredQuery.trim().length > 0;
   const submittedNow = submitted !== null && submitted === query;
+  const chosenNow = chosenAt !== null && chosenAt === query;
   // An empty box that has focus offers the searches made before; any text offers suggestions and quick results, until it is submitted.
   const showRecents = open && query.trim().length === 0 && recents.length > 0;
-  const showPanel = !submittedNow && mounted && (showRecents || ((open || resultsStayOpen) && query.trim().length > 0));
+  const showPanel = searchPanelShown({ submitted: submittedNow, chosen: chosenNow, mounted, open, staysOpen: resultsStayOpen, hasText: query.trim().length > 0, hasRecents: recents.length > 0 });
 
   // Reset the highlighted row to the top hit whenever the result set changes.
   const [prevGroups, setPrevGroups] = useState(groups);
@@ -394,6 +399,7 @@ export function TopBar() {
     setQuery(value);
     setOpen(true);
     setSubmitted(null); // editing the text brings the suggestions back
+    setChosenAt(null);
     arrowedRef.current = false;
     scheduleUrlWrite(value);
   }
@@ -420,22 +426,29 @@ export function TopBar() {
     router.push(`/search?q=${encodeURIComponent(trimmed)}`);
   }
 
+  /** A result was chosen: put the dropdown away (and the phone's keyboard with it), so there is nothing to clear by hand. */
+  function dismissAfterChoice() {
+    setOpen(false);
+    setChosenAt(query);
+    inputRef.current?.blur();
+  }
+
   function selectRow(row: Row) {
     switch (row.kind) {
       case "track":
         playTrackList(row.tracks, row.tracks.indexOf(row.track));
-        setOpen(false);
+        dismissAfterChoice();
         break;
       case "playlist":
         router.push(`/playlist?id=${row.playlist.id}`);
-        setOpen(false);
+        dismissAfterChoice();
         break;
       case "fx":
         previewFx(row.fx); // an audition — keep the panel open so the next one is a keypress away
         break;
       case "see-all":
         router.push(`/library?q=${encodeURIComponent(query.trim())}`);
-        setOpen(false);
+        dismissAfterChoice();
         break;
     }
   }
@@ -523,7 +536,10 @@ export function TopBar() {
           ref={inputRef}
           value={query}
           onChange={(e) => handleChange(e.target.value)}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setOpen(true);
+            setChosenAt(null); // tapping back into the box shows the results again
+          }}
           onKeyDown={handleKeyDown}
           type="text"
           role="combobox"
@@ -610,7 +626,7 @@ export function TopBar() {
                         type="button"
                         // mousedown + preventDefault keeps focus in the box, like the rows below
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => handleChange(text)}
+                        onClick={() => submit(text)}
                         className="max-w-full truncate rounded-full border border-border-subtle bg-surface-hover px-3 py-1.5 text-xs font-semibold text-foreground hover:border-accent"
                       >
                         {text}

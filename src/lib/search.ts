@@ -479,3 +479,15 @@ export function clampPopupToViewport(
   const maxHeight = Math.max(0, viewport.height - top - margin);
   return { left, top, width, maxHeight };
 }
+
+/**
+ * Whether the search dropdown (recent searches, suggestions and quick results) is showing. `submitted` and `chosen` are true while the box still holds exactly the text that was
+ * submitted, or the text it held when a result was chosen: in both the dropdown stays down (even where it would otherwise stay up, the phone's Search page) until the person types or
+ * taps back into the box. An empty box that has focus offers the earlier searches; any text offers suggestions and results.
+ */
+export function searchPanelShown(opts: { submitted: boolean; chosen: boolean; mounted: boolean; open: boolean; staysOpen: boolean; hasText: boolean; hasRecents: boolean }): boolean {
+  const { submitted, chosen, mounted, open, staysOpen, hasText, hasRecents } = opts;
+  if (submitted || chosen || !mounted) return false;
+  const showRecents = open && !hasText && hasRecents;
+  return showRecents || ((open || staysOpen) && hasText);
+}
