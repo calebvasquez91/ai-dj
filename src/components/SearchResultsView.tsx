@@ -1,17 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useStore } from "@/lib/store";
 import { searchArtists, searchPlaylists, searchTracksWithGenres } from "@/lib/search";
-import { artistEntries, pickTopResult, songsLedByArtist, type ArtistEntry, type TopResult } from "@/lib/searchResults";
+import { artistEntries, parseResultsTab, pickTopResult, resultsHref, songsLedByArtist, type ArtistEntry, type ResultsTab, type TopResult } from "@/lib/searchResults";
 import { PlaylistCover } from "@/components/PlaylistCover";
 import { SongActionsSheet } from "@/components/SongActionsSheet";
 import { PlayIcon, StarIcon } from "@/components/Icons";
 import { Button, Carousel, Chip, ChipRow, CoverArt, IconButton, MediaCard, SectionHeader, Text, TrackRow } from "@/ui";
 import type { Playlist, Track } from "@/types/music";
 
-type Tab = "all" | "songs" | "artists" | "playlists";
+type Tab = ResultsTab;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "all", label: "All" },
@@ -208,17 +208,15 @@ export function SearchResultsView({ query }: { query: string }) {
   const libraryLoaded = useStore((s) => s.libraryLoaded);
   const playlists = useStore((s) => s.playlists);
 
-  const [tab, setTab] = useState<Tab>("all");
-  // The artist whose songs are showing, by name: the entry itself is looked up in the current library each render, so it never shows songs that have gone.
-  const [artistName, setArtistName] = useState<string | null>(null);
+  const router = useRouter();
+  const params = useSearchParams();
+  // Which chip, and which artist's songs, are in the address (?tab=, ?artist=), so the Back button steps through them. The artist is kept by name: the entry itself is looked up in the
+  // current library each render, so it never shows songs that have gone.
+  const tab = parseResultsTab(params.get("tab"));
+  const artistName = params.get("artist");
+  /** Set once this page itself has moved to another view, so "Back" can step back in the history instead of replacing it. */
+  const movedHere = useRef(false);
   const [moreFor, setMoreFor] = useState<Track | null>(null);
-  // A new search starts from the top again (state adjusted while rendering, keyed on the query).
-  const [forQuery, setForQuery] = useState(query);
-  if (forQuery !== query) {
-    setForQuery(query);
-    setTab("all");
-    setArtistName(null);
-  }
 
   const rankedSongs = useMemo(() => searchTracksWithGenres(library, query).map((h) => h.item), [library, query]);
   const artistIndex = useMemo(() => artistEntries(library), [library]);
@@ -228,13 +226,18 @@ export function SearchResultsView({ query }: { query: string }) {
   // When the search names an artist, their songs come first.
   const songs = useMemo(() => (top?.kind === "artist" ? songsLedByArtist(rankedSongs, top.artist) : rankedSongs), [top, rankedSongs]);
   const artist = useMemo(() => (artistName == null ? null : (artistIndex.find((a) => a.name === artistName) ?? null)), [artistIndex, artistName]);
-  const setArtist = (entry: ArtistEntry | null) => setArtistName(entry ? entry.name : null);
+  const show = (view: { tab?: Tab; artist?: string | null }) => {
+    movedHere.current = true;
+    router.push(resultsHref(query, view));
+  };
+  const openArtist = (entry: ArtistEntry) => show({ artist: entry.name });
+  const closeArtist = () => {
+    if (movedHere.current) router.back();
+    else router.replace(resultsHref(query, { tab }));
+  };
   const nothing = libraryLoaded && songs.length === 0 && artists.length === 0 && matchedPlaylists.length === 0;
 
-  const chooseTab = (next: Tab) => {
-    setArtist(null);
-    setTab(next);
-  };
+  const chooseTab = (next: Tab) => show({ tab: next });
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 sm:p-6" aria-label="Search results">
@@ -258,7 +261,7 @@ export function SearchResultsView({ query }: { query: string }) {
       ) : artist ? (
         <div className="flex flex-col gap-4">
           <div>
-            <Button variant="ghost" onClick={() => setArtist(null)} aria-label="Back to the results">
+            <Button variant="ghost" onClick={closeArtist} aria-label="Back to the results">
               ← Back
             </Button>
           </div>
@@ -285,7 +288,7 @@ export function SearchResultsView({ query }: { query: string }) {
         ) : (
           <div className="flex flex-col">
             {artists.map((a) => (
-              <ArtistRow key={a.name} artist={a} onOpen={() => setArtist(a)} />
+              <ArtistRow key={a.name} artist={a} onOpen={() => openArtist(a)} />
             ))}
           </div>
         )
@@ -301,7 +304,7 @@ export function SearchResultsView({ query }: { query: string }) {
         )
       ) : (
         <>
-          {top && <TopResultCard result={top} songs={songs} onOpenArtist={setArtist} />}
+          {top && <TopResultCard result={top} songs={songs} onOpenArtist={openArtist} />}
           {songs.length > 0 && (
             <section aria-label="Songs" className="flex flex-col gap-1">
               <SectionHeader title="Songs" />
@@ -327,7 +330,7 @@ export function SearchResultsView({ query }: { query: string }) {
               />
               <Carousel label="Artists" itemClassName="w-28">
                 {artists.slice(0, 12).map((a) => (
-                  <ArtistCard key={a.name} artist={a} onOpen={() => setArtist(a)} />
+                  <ArtistCard key={a.name} artist={a} onOpen={() => openArtist(a)} />
                 ))}
               </Carousel>
             </section>

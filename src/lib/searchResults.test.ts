@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artistEntries, pickTopResult, songsLedByArtist, splitArtists } from "./searchResults";
+import { artistEntries, parseResultsTab, pickTopResult, resultsHref, songsLedByArtist, splitArtists } from "./searchResults";
 import { searchArtists } from "./search";
 import type { Playlist, Track } from "@/types/music";
 
@@ -125,5 +125,32 @@ describe("songsLedByArtist", () => {
     const copy = [...list];
     expect(songsLedByArtist(list, { name: "Z", tracks: [] })).toEqual(list);
     expect(list).toEqual(copy);
+  });
+});
+
+describe("the address of a view of the results", () => {
+  it("reads the chip from the address, and falls back to All", () => {
+    expect(parseResultsTab("songs")).toBe("songs");
+    expect(parseResultsTab("artists")).toBe("artists");
+    expect(parseResultsTab("playlists")).toBe("playlists");
+    expect(parseResultsTab("all")).toBe("all");
+    expect(parseResultsTab("nonsense")).toBe("all");
+    expect(parseResultsTab(null)).toBe("all");
+    expect(parseResultsTab(undefined)).toBe("all");
+  });
+
+  it("is the plain search for All, and adds the chip or the artist otherwise", () => {
+    expect(resultsHref("bad bunny")).toBe("/search?q=bad+bunny");
+    expect(resultsHref("bad bunny", { tab: "all" })).toBe("/search?q=bad+bunny");
+    expect(resultsHref("bad bunny", { tab: "songs" })).toBe("/search?q=bad+bunny&tab=songs");
+    expect(resultsHref("drake", { artist: "Drake" })).toBe("/search?q=drake&artist=Drake");
+    expect(resultsHref("drake", { tab: "songs", artist: "Drake" })).toBe("/search?q=drake&artist=Drake"); // an artist wins over a chip
+  });
+
+  it("escapes what would break an address, and reads back the same", () => {
+    const href = resultsHref("fat man & scoop", { artist: "Tyler, The Creator" });
+    const params = new URL(href, "http://x").searchParams;
+    expect(params.get("q")).toBe("fat man & scoop");
+    expect(params.get("artist")).toBe("Tyler, The Creator");
   });
 });

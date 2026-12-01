@@ -107,6 +107,24 @@ export function songsLedByArtist(songs: readonly Track[], artist: ArtistEntry): 
   return [...songs.filter((t) => ids.has(t.id)), ...songs.filter((t) => !ids.has(t.id))];
 }
 
+export type ResultsTab = "all" | "songs" | "artists" | "playlists";
+
+/** The chip named in the address (?tab=), or All for none or nonsense. */
+export function parseResultsTab(raw: string | null | undefined): ResultsTab {
+  return raw === "songs" || raw === "artists" || raw === "playlists" ? raw : "all";
+}
+
+/**
+ * The address of a view of the results: the search, plus the chip or the artist being shown (an artist wins over a chip; All is the plain search). Keeping them in the address
+ * is what lets the Back button step from an artist to the results to the chips instead of leaving the page.
+ */
+export function resultsHref(query: string, view: { tab?: ResultsTab; artist?: string | null } = {}): string {
+  const params = new URLSearchParams({ q: query });
+  if (view.artist) params.set("artist", view.artist);
+  else if (view.tab && view.tab !== "all") params.set("tab", view.tab);
+  return `/search?${params.toString()}`;
+}
+
 export type TopResult = { kind: "artist"; artist: ArtistEntry } | { kind: "playlist"; playlist: Playlist } | { kind: "song"; track: Track };
 
 /**
