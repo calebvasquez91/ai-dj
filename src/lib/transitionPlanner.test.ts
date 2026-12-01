@@ -184,6 +184,13 @@ describe("resolveTransition: the plan itself", () => {
     expect(describeGenrePlan(plan)).toBe("Hip-Hop to R&B: quick-cut with echo-out. Reason: tempo gap of 14 BPM.");
   });
 
+  it("says a long or medium blend is played as a two-bar blend, since the engine holds an automatic blend to two bars", () => {
+    const plan = resolveTransition(tagged("Electronic"), tagged("Electronic"), report(), undefined, { enabledTools: ALL_TOOLS });
+    expect(plan.style).toBe("long-blend");
+    expect(describeGenrePlan(plan)).toContain("long-blend (played as a two-bar blend)");
+    expect(describeGenrePlan({ ...plan, style: "quick-cut" })).not.toContain("two-bar");
+  });
+
   it("is pure: the same inputs give the same plan", () => {
     const a = resolveTransition(tagged("Latin"), tagged("Pop"), report(), { djMode: "party" }, { enabledTools: ALL_TOOLS });
     const b = resolveTransition(tagged("Latin"), tagged("Pop"), report(), { djMode: "party" }, { enabledTools: ALL_TOOLS });

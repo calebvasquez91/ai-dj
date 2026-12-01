@@ -4366,7 +4366,11 @@ export function DualDeckStage() {
       // fires, so the ordinary triggers don't cut in. A pair with nothing to morph (no trusted tempo, too far apart),
       // or one whose morph couldn't start, falls through to the ordinary transition, as does a transition the user
       // pinned for this mix.
-      if (SONG_SYNC_ENABLED && state.songSyncAuto && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
+      // Both songs must have been analysed before the pair is judged: until then getAnalysis() hands back the empty
+      // fallback (no trusted tempo), which would read as "nothing to morph" and, being remembered per pair, rule the
+      // morph out for good before the next song's tempo had even been read.
+      const analysesReadyForSync = state.trackAnalysis[track.id] != null && state.trackAnalysis[nextTrack.id] != null;
+      if (SONG_SYNC_ENABLED && state.songSyncAuto && analysesReadyForSync && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
         const pair = `${track.id}>${nextTrack.id}`;
         if (songSyncTriedRef.current !== pair) {
           const nextAnalysisForSync = getAnalysis(nextTrack.id);
