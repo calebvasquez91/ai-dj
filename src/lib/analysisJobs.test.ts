@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickNextAnalysisJob, tempoChanged, type JobAnalysis, type JobTrack } from "./analysisJobs";
+import { analysesStored, pickNextAnalysisJob, tempoChanged, type JobAnalysis, type JobTrack } from "./analysisJobs";
 
 const local = (id: string): JobTrack => ({ id, source: "local" });
 const yt = (id: string): JobTrack => ({ id, source: "youtube" });
@@ -115,5 +115,21 @@ describe("tempoChanged", () => {
 
   it("takes a fresh tempo when nothing usable was saved", () => {
     expect(tempoChanged({ bpm: 0, bpmConfidence: 0 }, { bpm: 128, bpmConfidence: 0.5 })).toBe(true);
+  });
+});
+
+describe("analysesStored", () => {
+  it("is true only once every song has a stored analysis", () => {
+    expect(analysesStored({}, ["a", "b"])).toBe(false);
+    expect(analysesStored({ a: {} }, ["a", "b"])).toBe(false);
+    expect(analysesStored({ a: {}, b: {} }, ["a", "b"])).toBe(true);
+  });
+
+  it("counts a stored failure fallback as analysed (the pair has been read, there is just nothing usable)", () => {
+    expect(analysesStored({ a: { bpm: 0 }, b: { bpm: 0 } }, ["a", "b"])).toBe(true);
+  });
+
+  it("is true for no songs", () => {
+    expect(analysesStored({}, [])).toBe(true);
   });
 });

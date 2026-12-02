@@ -72,7 +72,7 @@ export function adjustPlanArgsForGenrePlan(args: PlanTransitionArgs, plan: Genre
     case "quick-cut":
     case "fade": {
       const sec = Math.max(MIN_SHORT_WINDOW_SEC, barsToSec(plan.bars, args.current.analysis.bpm));
-      return { ...args, forceTransitionId: SHORT_BLEND_TRANSITION_ID, overrideSec: args.overrideSec ?? sec, chosenByGenre: true };
+      return { ...args, forceTransitionId: SHORT_BLEND_TRANSITION_ID, overrideSec: args.overrideSec ?? sec, overrideIsPlanned: args.overrideSec == null, chosenByGenre: true };
     }
     default:
       return args; // bridges and a vocal swap: advisory for now

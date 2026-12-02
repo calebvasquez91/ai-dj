@@ -10,7 +10,9 @@ import {
   TRACK_FADE_OUT_SEC,
   bestTempoRatio,
   brakeGainCurves,
+  MAX_OVERLAP_SEC,
   equalPowerCurves,
+  quickOutCurves,
   isTempoRampEligible,
   MIN_TEMPO_CONFIDENCE_FOR_TRUST,
   mashupGainCurves,
@@ -43,7 +45,7 @@ import {
   type AmbientDuckState,
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
-import { ANALYSIS_JOB_TIMEOUT_MS, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
+import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
@@ -72,6 +74,7 @@ import {
   planSongSync,
   sectionLabelAt,
   songSyncCrossfadeCurves,
+  songSyncHandOverTiming,
   songSyncStateAt,
   songSyncTrigger,
   type SongSyncPhase,
@@ -256,7 +259,7 @@ const AMBIENT_RESUME_SETTLE_MS = 1500;
  * A Song Sync morph in progress. The playing track's own <audio> element is swapped, on one of its bar lines, for a
  * SoundTouchJS voice (real tempo/pitch control, unlike playbackRate), whose tempo and pitch are walked, bar by bar,
  * onto the incoming track's. The incoming track pre-rolls silently on the idle deck and is nudged into phase; then a
- * four-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
+ * two-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
  */
 interface ActiveSongSync {
   fromDeckId: DeckId;
@@ -2120,7 +2123,9 @@ export function DualDeckStage() {
             ? spinUpGainCurves()
             : plan.effect === "stutter-gate" || plan.effect === "scratch-chirp"
               ? stutterGateCurves()
-              : equalPowerCurves();
+              : plan.handOver === "quick-out"
+                ? quickOutCurves() // a plain overlap, held to two bars by the plan: the first song goes out before the second is full
+                : equalPowerCurves();
       fromNodes.gain.gain.cancelScheduledValues(now);
       toNodes.gain.gain.cancelScheduledValues(now);
       fromNodes.gain.gain.setValueCurveAtTime(outCurve, now, plan.windowSec);
@@ -2815,7 +2820,7 @@ export function DualDeckStage() {
      * DJ confirms or overrides the plan while the playing track's buffer decodes; then, on the playing track's next
      * bar line, its <audio> element is swapped for a SoundTouchJS voice whose tempo and pitch are walked, bar by bar,
      * onto the incoming track's (songSyncTick), the incoming track is pre-rolled silently and nudged into phase, and a
-     * plain four-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
+     * plain two-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
      * when there was no morph to do (no plan, stale, nothing decoded, no room): the caller then uses the ordinary
      * transition.
      */
@@ -2911,7 +2916,7 @@ export function DualDeckStage() {
         const barSrcSec = (4 * 60) / plan.bpmFrom;
         const entryRaw = report.mixInMs / 1000;
         const entryB = nextGridPointAfter(bAnalysis, Math.max(entryRaw, SONG_SYNC_MIN_ENTRY_SEC) - 0.01);
-        const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / plan.bpmTo;
+        const { crossfadeSec } = songSyncHandOverTiming(plan.bpmTo, MAX_OVERLAP_SEC);
         if (nextTrack.durationSec - entryB < crossfadeSec + 10) return false; // not enough of B left after the entry
         const note = review.listenerNote;
         useStore.getState().setSongSync({ ...initialSongSyncStatus(plan, nextTrack.title, "analyzing"), listenerNote: note });
@@ -3058,24 +3063,27 @@ export function DualDeckStage() {
       s.bStarted = true;
     }
 
-    /** Schedules the four-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. */
+    /**
+     * Schedules the two-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. At a slow tempo two bars
+     * is longer than MAX_OVERLAP_SEC, so the hand-over starts late (the first song plays on alone) and still ends where the crossfade ends.
+     */
     function scheduleSongSyncCrossfade(s: ActiveSongSync, nowMs: number) {
       const ctx = audioCtxRef.current;
       const toNodes = deckNodesRef.current[s.toDeckId];
       if (!ctx || !toNodes || s.tXfWallMs == null) return;
-      const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / s.plan.bpmTo;
+      const { handOverSec, startOffsetSec } = songSyncHandOverTiming(s.plan.bpmTo, MAX_OVERLAP_SEC);
       const delaySec = Math.max(0.01, (s.tXfWallMs - nowMs) / 1000);
-      const t0 = ctx.currentTime + delaySec;
+      const t0 = ctx.currentTime + delaySec + startOffsetSec;
       const curves = songSyncCrossfadeCurves();
       s.voiceGain.gain.cancelScheduledValues(ctx.currentTime);
       s.voiceGain.gain.setValueAtTime(1, ctx.currentTime);
-      s.voiceGain.gain.setValueCurveAtTime(curves.a, t0, crossfadeSec);
+      s.voiceGain.gain.setValueCurveAtTime(curves.a, t0, handOverSec);
       toNodes.gain.gain.cancelScheduledValues(ctx.currentTime);
       toNodes.gain.gain.setValueAtTime(0, ctx.currentTime);
-      toNodes.gain.gain.setValueCurveAtTime(curves.b, t0, crossfadeSec);
+      toNodes.gain.gain.setValueCurveAtTime(curves.b, t0, handOverSec);
       s.crossfadeScheduled = true;
-      s.crossfadeStartMs = nowMs + delaySec * 1000;
-      s.crossfadeEndMs = s.crossfadeStartMs + crossfadeSec * 1000;
+      s.crossfadeStartMs = nowMs + (delaySec + startOffsetSec) * 1000; // when the hand-over itself starts, so the board says "crossfading" only once both songs can be heard
+      s.crossfadeEndMs = s.crossfadeStartMs + handOverSec * 1000;
     }
 
     function songSyncTick() {
@@ -4358,7 +4366,11 @@ export function DualDeckStage() {
       // fires, so the ordinary triggers don't cut in. A pair with nothing to morph (no trusted tempo, too far apart),
       // or one whose morph couldn't start, falls through to the ordinary transition, as does a transition the user
       // pinned for this mix.
-      if (SONG_SYNC_ENABLED && state.songSyncAuto && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
+      // Both songs must have been analysed before the pair is judged: until then getAnalysis() hands back the empty
+      // fallback (no trusted tempo), which would read as "nothing to morph" and, being remembered per pair, rule the
+      // morph out for good before the next song's tempo had even been read.
+      const analysesReadyForSync = analysesStored(state.trackAnalysis, [track.id, nextTrack.id]);
+      if (SONG_SYNC_ENABLED && state.songSyncAuto && analysesReadyForSync && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
         const pair = `${track.id}>${nextTrack.id}`;
         if (songSyncTriedRef.current !== pair) {
           const nextAnalysisForSync = getAnalysis(nextTrack.id);
@@ -4396,6 +4408,7 @@ export function DualDeckStage() {
       // for the whole planned overlap to actually fit before the file ends.
       if (
         state.mashupEnabled &&
+        analysesReadyForSync && // the plan is made once per pair and remembered, so not from the empty fallback of a song not yet read
         nextTrack.source === "local" &&
         !mashupRef.current &&
         !mashupStartingRef.current &&

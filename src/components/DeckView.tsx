@@ -21,7 +21,7 @@ import type { AmbienceFrequency } from "@/lib/ambience";
 import { HalloweenLayers } from "@/components/HalloweenLayers";
 import { SongSyncPanel } from "@/components/SongSyncPanel";
 import { SyncTestPanel } from "@/components/SyncTestPanel";
-import { describeSongSyncPlanLine, planSongSync, songSyncMixOutSec } from "@/lib/songSync";
+import { SONG_SYNC_CROSSFADE_BARS, describeSongSyncPlanLine, planSongSync, songSyncMixOutSec } from "@/lib/songSync";
 import { StemsPanel } from "@/components/StemsPanel";
 import { useWaveformColors } from "@/components/useWaveformColors";
 import { DjMovesReadout } from "@/components/DjMovesReadout";
@@ -774,7 +774,7 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
                     ? ` (${syncReport.trackA_energyAtMixOut.toFixed(2)} → ${syncReport.trackB_energyAtMixIn.toFixed(2)})`
                     : ""}
                   {" · "}
-                  {songSyncPreview ? "4-bar crossfade after the morph" : `Crossfade ${Math.round(syncReport.crossfadeDurationMs / 1000)}s`}
+                  {songSyncPreview ? `${SONG_SYNC_CROSSFADE_BARS}-bar crossfade after the morph` : `Crossfade ${Math.round(syncReport.crossfadeDurationMs / 1000)}s`}
                   {STEM_FEATURES_ENABLED && (
                     <>
                       {" · "}Stem hand-over {syncReport.stemSwapAvailable ? "ready" : "needs both tracks' stems"}

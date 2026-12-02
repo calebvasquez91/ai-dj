@@ -21,6 +21,7 @@ import {
   planSongSync,
   sectionLabelAt,
   songSyncCrossfadeCurves,
+  songSyncHandOverTiming,
   songSyncCrossfadeGainsAt,
   songSyncLeadBeats,
   songSyncMixOutSec,
@@ -285,21 +286,31 @@ describe("morphRealSeconds", () => {
 });
 
 describe("the crossfade", () => {
+  it("lasts two bars, so both songs are audible for no longer than that", () => {
+    expect(SONG_SYNC_CROSSFADE_BARS).toBe(2);
+    expect(SONG_SYNC_CROSSFADE_STEPS).toHaveLength(SONG_SYNC_CROSSFADE_BARS);
+  });
+
   it("follows the table on every downbeat", () => {
     expect(songSyncCrossfadeGainsAt(0)).toEqual({ a: 1, b: 0 });
     const at = (bars: number) => songSyncCrossfadeGainsAt(bars);
-    expect(at(1).a).toBeCloseTo(0.75);
-    expect(at(1).b).toBeCloseTo(0.25);
-    expect(at(2).a).toBeCloseTo(0.4);
-    expect(at(2).b).toBeCloseTo(0.6);
-    expect(at(3).a).toBeCloseTo(0.1);
-    expect(at(3).b).toBeCloseTo(0.9);
-    expect(at(4)).toEqual({ a: 0, b: 1 });
+    expect(at(1).a).toBeCloseTo(0.6);
+    expect(at(1).b).toBeCloseTo(0.7);
+    expect(at(2)).toEqual({ a: 0, b: 1 });
   });
 
   it("runs straight between downbeats", () => {
-    expect(songSyncCrossfadeGainsAt(0.5).a).toBeCloseTo(0.875);
-    expect(songSyncCrossfadeGainsAt(1.5).b).toBeCloseTo(0.425);
+    expect(songSyncCrossfadeGainsAt(0.5).a).toBeCloseTo(0.8);
+    expect(songSyncCrossfadeGainsAt(1.5).b).toBeCloseTo(0.85);
+  });
+
+  it("has the first song nearly gone by the time the second is nearly full: A under 0.2 only once B is above 0.9", () => {
+    const { a, b } = songSyncCrossfadeCurves(64);
+    const firstUnder = a.findIndex((v) => v < 0.2);
+    expect(b[firstUnder]).toBeGreaterThan(0.85);
+    // and no more than a few percent of the hand-over has both songs above 0.5
+    const bothLoud = a.filter((v, i) => v > 0.5 && b[i] > 0.5).length / a.length;
+    expect(bothLoud).toBeLessThan(0.3);
   });
 
   it("clamps outside the window", () => {
@@ -326,10 +337,32 @@ describe("the crossfade", () => {
   });
 });
 
+describe("songSyncHandOverTiming", () => {
+  it("at a normal tempo the hand-over is the whole two-bar crossfade, starting at once", () => {
+    const t = songSyncHandOverTiming(120, 6);
+    expect(t.crossfadeSec).toBeCloseTo(4);
+    expect(t.handOverSec).toBeCloseTo(4);
+    expect(t.startOffsetSec).toBeCloseTo(0);
+  });
+
+  it("at a slow tempo the first song plays on alone and the hand-over is capped, still ending where the crossfade ends", () => {
+    const t = songSyncHandOverTiming(60, 6); // two bars at 60 BPM is 8 s
+    expect(t.crossfadeSec).toBeCloseTo(8);
+    expect(t.handOverSec).toBe(6);
+    expect(t.startOffsetSec).toBeCloseTo(2);
+    expect(t.startOffsetSec + t.handOverSec).toBeCloseTo(t.crossfadeSec);
+  });
+
+  it("falls back to 120 BPM when the tempo is missing", () => {
+    expect(songSyncHandOverTiming(0, 6).crossfadeSec).toBeCloseTo(4);
+    expect(songSyncHandOverTiming(NaN, 6).crossfadeSec).toBeCloseTo(4);
+  });
+});
+
 describe("when an automatic sync starts", () => {
-  it("leads by the morph plus the 4-bar crossfade", () => {
-    expect(songSyncLeadBeats(8)).toBe(8 * 4 + 16);
-    expect(songSyncLeadBeats(4)).toBe(32);
+  it("leads by the morph plus the two-bar crossfade", () => {
+    expect(songSyncLeadBeats(8)).toBe(8 * 4 + 8);
+    expect(songSyncLeadBeats(4)).toBe(24);
   });
 
   it("mixes out by the end of the file, never past the engine's cap", () => {
@@ -342,15 +375,15 @@ describe("when an automatic sync starts", () => {
 
   it("waits until the lead is all that is left", () => {
     expect(songSyncTrigger({ beatsUntilMixOut: 60, morphBars: 8, section: "body" })).toBe("wait");
-    expect(songSyncTrigger({ beatsUntilMixOut: 48.1, morphBars: 8, section: "body" })).toBe("wait");
-    expect(songSyncTrigger({ beatsUntilMixOut: 48, morphBars: 8, section: "body" })).toBe("start");
+    expect(songSyncTrigger({ beatsUntilMixOut: 40.1, morphBars: 8, section: "body" })).toBe("wait"); // the lead is 8 bars of morph (32 beats) plus the two-bar crossfade (8 beats)
+    expect(songSyncTrigger({ beatsUntilMixOut: 40, morphBars: 8, section: "body" })).toBe("start");
     expect(songSyncTrigger({ beatsUntilMixOut: 30, morphBars: 8, section: null })).toBe("start");
   });
 
   it("holds off inside a drop while there is slack, then starts anyway", () => {
-    expect(songSyncTrigger({ beatsUntilMixOut: 48, morphBars: 8, section: "drop" })).toBe("wait");
-    expect(songSyncTrigger({ beatsUntilMixOut: 41, morphBars: 8, section: "drop" })).toBe("wait");
-    expect(songSyncTrigger({ beatsUntilMixOut: 40, morphBars: 8, section: "drop" })).toBe("start");
+    expect(songSyncTrigger({ beatsUntilMixOut: 40, morphBars: 8, section: "drop" })).toBe("wait");
+    expect(songSyncTrigger({ beatsUntilMixOut: 33, morphBars: 8, section: "drop" })).toBe("wait");
+    expect(songSyncTrigger({ beatsUntilMixOut: 32, morphBars: 8, section: "drop" })).toBe("start");
   });
 
   it("forces the start once the mix-out point has passed, whatever the section", () => {

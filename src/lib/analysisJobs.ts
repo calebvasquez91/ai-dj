@@ -31,6 +31,15 @@ export interface NextAnalysisJob<T> {
 }
 
 /** A tempo reading (BPM and how far to trust it) as the analysis stores it. */
+/**
+ * Whether every one of these songs has had its analysis stored (a real result, or the stored "nothing usable" fallback after a failure). Until then
+ * the store has no entry and the engine's getAnalysis() hands back an empty fallback with no trusted tempo, so a plan made from it says "nothing to
+ * do" for a pair that has simply not been read yet. Anything that judges a pair once and remembers the answer must wait for this first.
+ */
+export function analysesStored(trackAnalysis: Readonly<Record<string, unknown>>, trackIds: readonly string[]): boolean {
+  return trackIds.every((id) => trackAnalysis[id] != null);
+}
+
 export interface TempoReading {
   bpm: number;
   bpmConfidence: number;
