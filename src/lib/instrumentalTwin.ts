@@ -6,6 +6,8 @@ import { eligibleTracks } from "@/lib/curate/eligibility";
 import { BRIDGE_BARS, bridgeNeed, describeBridgeReason, isInstrumentalTrack, type BridgeReason, type BridgeSide } from "@/lib/instrumentalBridge";
 import { splitArtists } from "@/lib/searchResults";
 import { bestTempoRatio } from "@/lib/tempoRatio";
+import { meanEnergy } from "@/lib/track-sequencing";
+import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { Track } from "@/types/music";
 
 /** A twin's tempo has to agree with the playing song's within this fraction (after the octave fold): a different edit or remix of the song is not a twin. */
@@ -13,14 +15,26 @@ export const TWIN_TEMPO_TOLERANCE = 0.03;
 /** The playing song needs at least this many seconds left for the blend into its twin to happen. */
 export const TWIN_MIN_ROOM_SEC = 40;
 
-/** What is left of a title once edit tags, brackets, "instrumental" and punctuation are taken off: the same song under any edit gives the same key. */
+/** Words that mark a bracket as a tag about the edit or the file, not part of the song's name. */
+const EDIT_WORDS = /\b(clean|dirty|explicit|edit|remix|mix|rework|bootleg|instrumental|karaoke|version|radio|extended|club|vip|acapella|acap|intro|outro|quick hit|short|transition|clap|lyrics?|video|audio|official|hd|4k|bpm|blend|flip|redrum|feat|ft|featuring)\b/;
+/** Markers that ARE part of a song's name, wherever they are written: two parts of a song are two different tunes. */
+const PART_MARKERS = /\b(?:part|pt|vol|volume|chapter|act)\b\.?\s*(?:\d+|[ivx]+\b)?|\b(?:reprise|interlude)\b/g;
+
+/**
+ * What is left of a title once edit tags, "instrumental" and punctuation are taken off: the same song under any edit gives the same key. A bracket is dropped only when it carries a tag word
+ * ("Quick Hit Dirty", "DJ Nasa ReWork", "Instrumental"); other brackets are part of the name ("A Bar Song (Tipsy)"), and a part number or "reprise" is kept even inside a tagged bracket.
+ */
 export function songKey(title: string): string {
   return title
     .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, " ")
+    .replace(/\(([^()]*)\)|\[([^[\]]*)\]/g, (_, round?: string, square?: string) => {
+      const inside = round ?? square ?? "";
+      return EDIT_WORDS.test(inside) ? ` ${(inside.match(PART_MARKERS) ?? []).join(" ")} ` : ` ${inside} `;
+    })
     .replace(/\s[-–—]\s*(instrumental|karaoke)\b.*$/g, " ")
-    .replace(/\b(instrumental|karaoke)\b/g, " ")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\b(instrumental|karaoke|4k|hd)\b/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -77,6 +91,7 @@ export function planTwinBridge(args: {
   instrumentalnessOf?: (track: Track) => number | null;
 }): TwinBridgePlan | null {
   const { a, b } = args;
+  if (a.analysis.fallback) return null; // A's analysis failed: its tempo is a stand-in the twin check must not trust
   if (isInstrumentalTrack(a.track)) return null; // an instrumental going on to the next song needs no bridge of its own
   if (args.remainingSec < TWIN_MIN_ROOM_SEC) return null;
   const need = bridgeNeed(a, b);
@@ -91,4 +106,45 @@ export function planTwinBridge(args: {
     reasons: need.reasons,
     readout: `${a.track.title} → its instrumental (${holdBars} bars) → ${b.track.title} · ${need.reasons.map(describeBridgeReason).join(", ")}`,
   };
+}
+
+/** A song's energy for judging a pair, or null when it is not known: a failed analysis has no waveform, and its "energy" of 0 would read as a big jump next to any real song. */
+export function bridgeEnergy(analysis: Pick<TrackAnalysis, "fallback" | "waveformPeaks">): number | null {
+  return analysis.fallback || analysis.waveformPeaks.length === 0 ? null : meanEnergy(analysis.waveformPeaks);
+}
+
+/** A bridge in progress: A hands over to its twin, which holds `holdBars` bars and then moves on to B. */
+export interface TwinBridge {
+  aId: string;
+  twinId: string;
+  bId: string;
+  holdBars: number;
+  /** The point in the twin at which it starts its move to B; null until the twin is playing. */
+  morphStartSec: number | null;
+  /** The twin file decoded ahead of time, to be released when the bridge is over. */
+  twinUrl: string | null;
+}
+
+/** Whether the bridge owns the front of the queue while `currentId` plays: nothing else (the shuffle's AI pick) may reorder it then. */
+export function bridgeHoldsQueue(bridge: TwinBridge | null, currentId: string): boolean {
+  return bridge != null && (bridge.aId === currentId || bridge.twinId === currentId);
+}
+
+/**
+ * What becomes of a bridge when the playing song or the next one has changed. While A plays with its twin next, it stands. While the twin plays it stands too, and a new next song becomes
+ * its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the twin it put in the queue has to come out again (never the song that is playing).
+ */
+export function reviewBridge(bridge: TwinBridge, currentId: string, nextId: string): { bridge: TwinBridge | null; removeTwin: boolean } {
+  if (currentId === bridge.aId && nextId === bridge.twinId) return { bridge, removeTwin: false };
+  if (currentId === bridge.twinId && nextId !== bridge.twinId) return { bridge: nextId === bridge.bId ? bridge : { ...bridge, bId: nextId }, removeTwin: false };
+  return { bridge: null, removeTwin: currentId !== bridge.twinId };
+}
+
+/** The twin's tempo-bar length is counted from where it came in; near the end of its file the hold gives up, leaving TWIN_END_ROOM_SEC for the move to B. */
+export const TWIN_END_ROOM_SEC = 25;
+
+/** The point in the twin at which its hold of `holdBars` bars is over and its move to B starts. */
+export function twinHoldEndSec(nowSec: number, holdBars: number, bpm: number, durationSec: number): number {
+  const barSec = (4 * 60) / (bpm > 0 ? bpm : 120);
+  return Math.min(nowSec + holdBars * barSec, Math.max(nowSec, durationSec - TWIN_END_ROOM_SEC));
 }

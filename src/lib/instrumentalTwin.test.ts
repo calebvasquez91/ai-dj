@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findInstrumentalTwin, planTwinBridge, primaryArtistKey, songKey, twinTempoMatches, TWIN_MIN_ROOM_SEC } from "./instrumentalTwin";
+import { bridgeEnergy, bridgeHoldsQueue, findInstrumentalTwin, planTwinBridge, primaryArtistKey, reviewBridge, songKey, twinHoldEndSec, twinTempoMatches, TWIN_END_ROOM_SEC, TWIN_MIN_ROOM_SEC, type TwinBridge } from "./instrumentalTwin";
 import type { BridgeSide } from "./instrumentalBridge";
 import type { TrackAnalysis } from "./audio-analysis";
 import type { Track } from "@/types/music";
@@ -17,12 +17,24 @@ describe("songKey: the same song under any edit", () => {
     expect(songKey("Thumbs (Instrumental)")).toBe("thumbs");
     expect(songKey("Simon Says (Quick Hit Clean)")).toBe(songKey("Simon Says (Instrumental)"));
     expect(songKey("Pop Dat Thang - Instrumental")).toBe("pop dat thang");
-    expect(songKey("A Bar Song (Tipsy) (INSTRUMENTAL) [4K]")).toBe("a bar song");
+    expect(songKey("A Bar Song (Tipsy) (INSTRUMENTAL) [4K]")).toBe("a bar song tipsy");
+    expect(songKey("A Bar Song (Tipsy) (INSTRUMENTAL) _4K_")).toBe(songKey("A Bar Song (Tipsy) (Quick Hit Clean)"));
+    expect(songKey("Disturbia (Rob Rivera Acapella Intro)")).toBe("disturbia");
+    expect(songKey("Perro Negro (Los Dutis Remix) (Dirty Short Edit)")).toBe("perro negro");
     expect(songKey("03' Bonnie & Clyde (Dirty)")).toBe("03 bonnie clyde");
   });
 
   it("keeps different songs apart", () => {
     expect(songKey("Thumbs")).not.toBe(songKey("Thumb War"));
+  });
+
+  it("keeps part numbers and reprises, which are different tunes, wherever they are written", () => {
+    expect(songKey("Song (Part 1)")).not.toBe(songKey("Song (Part 2) (Instrumental)"));
+    expect(songKey("Song (Pt. 1)")).not.toBe(songKey("Song (Pt. 2)"));
+    expect(songKey("Song (Reprise)")).not.toBe(songKey("Song"));
+    expect(songKey("Song Vol. 2 (Clean)")).not.toBe(songKey("Song Vol. 3 (Instrumental)"));
+    expect(songKey("Song (Part 2 Dirty)")).toBe(songKey("Song (Part 2) (Instrumental)"));
+    expect(songKey("Stay (Don't Go Away) (Clean)")).not.toBe(songKey("Stay (Instrumental)"));
   });
 });
 
@@ -113,8 +125,65 @@ describe("planTwinBridge", () => {
     expect(planTwinBridge({ ...base, remainingSec: TWIN_MIN_ROOM_SEC, a: side(song, 100), b: side(next, 112) })).not.toBeNull();
   });
 
+  it("does not bridge a song whose analysis failed", () => {
+    const failed = { ...side(song, 100), analysis: analysis(100, "8A", { fallback: true }) };
+    expect(planTwinBridge({ ...base, a: failed, b: side(next, 112) })).toBeNull();
+  });
+
   it("does not bridge an instrumental, or into the twin itself", () => {
     expect(planTwinBridge({ ...base, a: side(twin, 100), b: side(next, 112) })).toBeNull();
     expect(planTwinBridge({ ...base, a: side(song, 100), b: side(twin, 112) })).toBeNull();
+  });
+});
+
+describe("bridgeEnergy", () => {
+  it("is unknown for a failed analysis or one with no waveform, never zero", () => {
+    expect(bridgeEnergy({ fallback: true, waveformPeaks: [0.5] })).toBeNull();
+    expect(bridgeEnergy({ fallback: false, waveformPeaks: [] })).toBeNull();
+    expect(bridgeEnergy({ fallback: false, waveformPeaks: [0.2, 0.4] })).toBeCloseTo(0.3);
+  });
+});
+
+const bridge: TwinBridge = { aId: "a", twinId: "t", bId: "b", holdBars: 4, morphStartSec: null, twinUrl: "u" };
+
+describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
+  it("stands while A plays with its twin next, and while the twin plays with B next", () => {
+    expect(reviewBridge(bridge, "a", "t")).toEqual({ bridge, removeTwin: false });
+    expect(reviewBridge(bridge, "t", "b")).toEqual({ bridge, removeTwin: false });
+  });
+
+  it("takes a new destination when something else is put next while the twin plays", () => {
+    expect(reviewBridge(bridge, "t", "c")).toEqual({ bridge: { ...bridge, bId: "c" }, removeTwin: false });
+  });
+
+  it("ends and takes the twin back out when the twin is no longer next while A plays", () => {
+    expect(reviewBridge(bridge, "a", "c")).toEqual({ bridge: null, removeTwin: true });
+  });
+
+  it("ends once the next song is playing, or anything else is, and takes out a twin left in the queue", () => {
+    expect(reviewBridge(bridge, "b", "c")).toEqual({ bridge: null, removeTwin: true });
+    expect(reviewBridge(bridge, "x", "y")).toEqual({ bridge: null, removeTwin: true });
+  });
+});
+
+describe("bridgeHoldsQueue", () => {
+  it("holds the front of the queue while A or the twin plays, not after", () => {
+    expect(bridgeHoldsQueue(bridge, "a")).toBe(true);
+    expect(bridgeHoldsQueue(bridge, "t")).toBe(true);
+    expect(bridgeHoldsQueue(bridge, "b")).toBe(false);
+    expect(bridgeHoldsQueue(null, "a")).toBe(false);
+  });
+});
+
+describe("twinHoldEndSec", () => {
+  it("is the hold's bars after the point the twin came in", () => {
+    expect(twinHoldEndSec(40, 4, 120, 200)).toBeCloseTo(48);
+    expect(twinHoldEndSec(40, 8, 120, 200)).toBeCloseTo(56);
+    expect(twinHoldEndSec(40, 4, 0, 200)).toBeCloseTo(48); // no tempo: 120 BPM
+  });
+
+  it("gives up near the end of the file, keeping room for the move, and never lies in the past", () => {
+    expect(twinHoldEndSec(170, 8, 120, 200)).toBeCloseTo(200 - TWIN_END_ROOM_SEC);
+    expect(twinHoldEndSec(190, 4, 120, 200)).toBe(190);
   });
 });

@@ -46,8 +46,7 @@ import {
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
 import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
-import { planTwinBridge } from "@/lib/instrumentalTwin";
-import { meanEnergy } from "@/lib/track-sequencing";
+import { bridgeEnergy, planTwinBridge, reviewBridge, twinHoldEndSec } from "@/lib/instrumentalTwin";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
@@ -638,12 +637,6 @@ export function DualDeckStage() {
   const songSyncRef = useRef<ActiveSongSync | null>(null);
   const songSyncStartingRef = useRef(false);
   const songSyncTriedRef = useRef<string | null>(null);
-  /**
-   * An instrumental bridge in progress (lib/instrumentalTwin.ts): song A hands over to its own instrumental, the instrumental plays `holdBars` bars, then it moves on to song B. The twin is put at
-   * the front of the queue (so the ordinary A-to-twin transition and the later twin-to-B one do the moving) and this remembers the three songs; `morphStartSec` is set once the twin is playing: the
-   * point in the twin at which it starts its move to B.
-   */
-  const twinBridgeRef = useRef<{ aId: string; twinId: string; bId: string; holdBars: number; morphStartSec: number | null } | null>(null);
   /** The pair a bridge was last considered for, so each pair is judged once. */
   const twinBridgeTriedRef = useRef<string | null>(null);
   const songSyncPlanCacheRef = useRef<{ key: string; plan: SongSyncPlan | null } | null>(null);
@@ -3258,6 +3251,8 @@ export function DualDeckStage() {
       setActiveDeck(s.toDeckId);
       ambientResumeAfterRef.current = Date.now() + AMBIENT_RESUME_SETTLE_MS;
       const store = useStore.getState();
+      // The song that has just morphed away is finished with: let its decoded file go (each is tens of megabytes, and they were kept for the whole visit).
+      if (store.currentTrack?.source === "local" && store.currentTrack.id === s.fromTrackId) delete mashupBufferCacheRef.current[playUrl(store.currentTrack)];
       store.setIsTransitioning(false);
       store.setActiveTransitionRationale(null);
       store.setActiveTransitionShortWhy(null);
@@ -4382,31 +4377,44 @@ export function DualDeckStage() {
       const analysesReadyForSync = analysesStored(state.trackAnalysis, [track.id, nextTrack.id]);
 
       // ---- Instrumental bridge (lib/instrumentalTwin.ts), when the person has it on ----
-      // The bridge only holds while the three songs are where it left them: A playing with its twin next, or the twin playing with B next. Anything else (a skip, a re-order) drops it.
-      const bridge = twinBridgeRef.current;
-      if (bridge && !((track.id === bridge.aId && nextTrack.id === bridge.twinId) || (track.id === bridge.twinId && nextTrack.id === bridge.bId))) twinBridgeRef.current = null;
-      const activeBridge = twinBridgeRef.current;
+      // Song A hands over to its own instrumental, which holds a few bars and moves on to B. The twin is put at the front of the queue, so the ordinary A-to-twin and twin-to-B transitions do the moving.
+      // A skip or a re-order is reviewed here (reviewBridge): it either stands, takes a new destination, or ends and takes its twin back out of the queue.
+      if (state.twinBridge) {
+        const reviewed = reviewBridge(state.twinBridge, track.id, nextTrack.id);
+        if (reviewed.bridge !== state.twinBridge) {
+          if (!reviewed.bridge && state.twinBridge.twinUrl && state.twinBridge.twinId !== track.id) delete mashupBufferCacheRef.current[state.twinBridge.twinUrl]; // over: its decoded file is let go
+          useStore.getState().setTwinBridge(reviewed.bridge);
+          if (reviewed.removeTwin && state.queue.some((t) => t.id === state.twinBridge!.twinId)) {
+            useStore.getState().removeFromQueue(state.twinBridge.twinId);
+            return; // the queue changed under this tick
+          }
+          return; // judged again on the next tick, with the bridge as it now is
+        }
+      }
+      const activeBridge = state.twinBridge;
       const bridgeTwinPlaying = activeBridge != null && track.id === activeBridge.twinId;
       useDjMoves.getState().load(); // the person's saved switches (a no-op once read), in case no settings panel has been opened this visit
-      if (INSTRUMENTAL_BRIDGE_ENABLED && useDjMoves.getState().settings.instrumentalBridge && !activeBridge && analysesReadyForSync && !state.forcedTransitionId) {
+      // (the library has to be in: a pair judged before it arrived would find no twin, and each pair is judged only once)
+      if (INSTRUMENTAL_BRIDGE_ENABLED && useDjMoves.getState().settings.instrumentalBridge && !activeBridge && analysesReadyForSync && state.libraryLoaded && !state.forcedTransitionId) {
         const bridgePair = `${track.id}>${nextTrack.id}`;
         if (twinBridgeTriedRef.current !== bridgePair) {
           twinBridgeTriedRef.current = bridgePair; // judged once per pair
           const plan = planTwinBridge({
-            a: { track, analysis: currentAnalysis, energy: meanEnergy(currentAnalysis.waveformPeaks), stemsReady: false },
-            b: { track: nextTrack, analysis: getAnalysis(nextTrack.id), energy: meanEnergy(getAnalysis(nextTrack.id).waveformPeaks), stemsReady: false },
+            a: { track, analysis: currentAnalysis, energy: bridgeEnergy(currentAnalysis), stemsReady: false },
+            b: { track: nextTrack, analysis: getAnalysis(nextTrack.id), energy: bridgeEnergy(getAnalysis(nextTrack.id)), stemsReady: false },
             library: state.localLibrary,
             twinBpmOf: (twin) => state.trackAnalysis[twin.id]?.bpm ?? (twin.source === "local" ? twin.bpm ?? null : null),
             remainingSec: duration - currentTime,
           });
           if (plan) {
-            twinBridgeRef.current = { aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, morphStartSec: null };
+            const twinUrl = plan.twin.source === "local" ? playUrl(plan.twin) : null;
+            useStore.getState().setTwinBridge({ aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, morphStartSec: null, twinUrl });
             useStore.getState().insertNext(plan.twin);
             useDjMoves.getState().setReadout("bridge", plan.readout);
             // The twin plays only a few bars before its move to B (a Song Sync morph needs its whole file decoded, which for a long file takes more than the morph is allowed to wait): decode it now, while
             // A still has most of its time, and the later start finds it ready (decodeTrackBuffer keeps what it decodes).
             const decodeCtx = audioCtxRef.current;
-            if (decodeCtx && plan.twin.source === "local") void decodeTrackBuffer(decodeCtx, playUrl(plan.twin)).catch(() => {});
+            if (decodeCtx && twinUrl) void decodeTrackBuffer(decodeCtx, twinUrl).catch(() => {});
             return; // the queue changed under this tick: the next tick plans the move into the twin
           }
         }
@@ -4414,9 +4422,9 @@ export function DualDeckStage() {
       // The twin is playing: it holds for holdBars bars from where it came in, then moves on to B. Until then nothing else (a breakdown, a drop, a mashup) may take it away; near the end of the file the hold gives up.
       let bridgeDue = false;
       if (bridgeTwinPlaying && activeBridge) {
-        const barSec = (4 * 60) / (currentAnalysis.bpm > 0 ? currentAnalysis.bpm : 120);
-        if (activeBridge.morphStartSec == null) activeBridge.morphStartSec = Math.min(currentTime + activeBridge.holdBars * barSec, Math.max(currentTime, duration - 25));
-        bridgeDue = currentTime >= activeBridge.morphStartSec;
+        const holdEnd = activeBridge.morphStartSec ?? twinHoldEndSec(currentTime, activeBridge.holdBars, currentAnalysis.bpm, duration);
+        if (activeBridge.morphStartSec == null) useStore.getState().setTwinBridge({ ...activeBridge, morphStartSec: holdEnd });
+        bridgeDue = currentTime >= holdEnd;
         if (!bridgeDue) return;
       }
       if (SONG_SYNC_ENABLED && state.songSyncAuto && analysesReadyForSync && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {

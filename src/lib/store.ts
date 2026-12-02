@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { bridgeHoldsQueue, type TwinBridge } from "@/lib/instrumentalTwin";
 import type { DeckId, FxSound, Playlist, Track } from "@/types/music";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { DjSetMode } from "@/lib/mix-engine";
@@ -312,6 +313,9 @@ interface PlayerState {
   enqueue: (track: Track) => void;
   /** Puts a track at the front of the queue, to play right after the current one (an instrumental bridge puts a song's own instrumental there). */
   insertNext: (track: Track) => void;
+  /** The instrumental bridge in progress, if any (lib/instrumentalTwin.ts). Kept here so that whatever reorders the queue can see it. */
+  twinBridge: TwinBridge | null;
+  setTwinBridge: (bridge: TwinBridge | null) => void;
   removeFromQueue: (trackId: string) => void;
   /** `sourcePlaylistTheme` is the playlist's `theme` field when playback was started from a themed playlist (e.g. "spooky"), omitted/null for any other playback — sets activePlaylistTheme so Halloween theming/audio knows to engage. `sourcePlaylistId` is the playlist being played, so a track added to it meanwhile can join the queue (see addTrackToPlaylist). */
   playTrackList: (tracks: Track[], startIndex: number, sourcePlaylistTheme?: string | null, sourcePlaylistId?: string | null) => void;
@@ -631,6 +635,8 @@ export const useStore = create<PlayerState>()(
       setQueue: (tracks) => set({ queue: tracks }),
       enqueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
       insertNext: (track) => set((s) => ({ queue: [track, ...s.queue.filter((t) => t.id !== track.id)] })),
+      twinBridge: null,
+      setTwinBridge: (twinBridge) => set({ twinBridge }),
       removeFromQueue: (trackId) =>
         set((s) => ({ queue: s.queue.filter((t) => t.id !== trackId) })),
 
@@ -711,6 +717,8 @@ export const useStore = create<PlayerState>()(
           djVarietyBias,
         } = get();
         if (!currentTrack || !shuffleSession || queue.length === 0) return;
+        // An instrumental bridge owns the front of the queue while its songs play: a pick would push the twin (or the song after it) out of place.
+        if (bridgeHoldsQueue(get().twinBridge, currentTrack.id)) return;
 
         const toCandidate = (t: Track): AiNextTrackCandidate => {
           const analysis = trackAnalysis[t.id];
@@ -792,7 +800,8 @@ export const useStore = create<PlayerState>()(
         // computed for. Same "trackIdAtStart" guard DualDeckStage.tsx uses
         // for its own async continuations.
         const state = get();
-        if (state.currentTrack?.id !== trackIdAtStart || !state.shuffleSession) {
+        // (the bridge may have been set up while this request was in flight)
+        if (state.currentTrack?.id !== trackIdAtStart || !state.shuffleSession || bridgeHoldsQueue(state.twinBridge, trackIdAtStart)) {
           set({ aiNextPickLoading: false });
           return;
         }
