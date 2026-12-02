@@ -177,6 +177,23 @@ function ArtistRow({ artist, onOpen }: { artist: ArtistEntry; onOpen: () => void
   );
 }
 
+/** The artists list, paged like the songs: a short query such as "a" matches thousands of names, which should not all be drawn at once. */
+function ArtistsList({ artists, onOpen }: { artists: ArtistEntry[]; onOpen: (artist: ArtistEntry) => void }) {
+  const [shown, setShown] = useState(RESULTS_PAGE);
+  return (
+    <div className="flex flex-col">
+      {artists.slice(0, shown).map((a) => (
+        <ArtistRow key={a.name} artist={a} onOpen={() => onOpen(a)} />
+      ))}
+      {artists.length > shown && (
+        <Button variant="secondary" className="mt-3 self-center" onClick={() => setShown((n) => n + RESULTS_PAGE)}>
+          Show more ({artists.length - shown} left)
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** The songs list with its "Play all" button and "Show more" paging. */
 function SongsList({ tracks, onMore }: { tracks: Track[]; onMore: (track: Track) => void }) {
   const playTrackList = useStore((s) => s.playTrackList);
@@ -294,11 +311,7 @@ export function SearchResultsView({ query }: { query: string }) {
         artists.length === 0 ? (
           <Text variant="secondary">No artists match.</Text>
         ) : (
-          <div className="flex flex-col">
-            {artists.map((a) => (
-              <ArtistRow key={a.name} artist={a} onOpen={() => openArtist(a)} />
-            ))}
-          </div>
+          <ArtistsList artists={artists} onOpen={openArtist} />
         )
       ) : tab === "playlists" ? (
         matchedPlaylists.length === 0 ? (
@@ -325,7 +338,7 @@ export function SearchResultsView({ query }: { query: string }) {
             </section>
           )}
           {artists.length > 0 && (
-            <section aria-label="Artists" className="flex flex-col gap-3">
+            <section className="flex flex-col gap-3">
               <SectionHeader
                 title="Artists"
                 action={
@@ -344,7 +357,7 @@ export function SearchResultsView({ query }: { query: string }) {
             </section>
           )}
           {matchedPlaylists.length > 0 && (
-            <section aria-label="Playlists" className="flex flex-col gap-3">
+            <section className="flex flex-col gap-3">
               <SectionHeader
                 title="Playlists"
                 action={
