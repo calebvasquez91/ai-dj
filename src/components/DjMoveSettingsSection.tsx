@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { StutterNoteSelect } from "@/components/StutterNoteSelect";
 import { useDjMoves } from "@/lib/djMovesStore";
-import { DJ_EQ_ENABLED, SCRATCH_ENABLED, SEED_RADIO_ENABLED, STUTTER_ENABLED } from "@/lib/featureFlags";
+import { DJ_EQ_ENABLED, INSTRUMENTAL_BRIDGE_ENABLED, SCRATCH_ENABLED, SEED_RADIO_ENABLED, STUTTER_ENABLED } from "@/lib/featureFlags";
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -46,6 +46,9 @@ export function DjMoveSettingsSection() {
           <Slider label="Stutter frequency" value={settings.stutterFrequency} onChange={(stutterFrequency) => update({ stutterFrequency })} />
           <StutterNoteSelect />
         </>
+      )}
+      {INSTRUMENTAL_BRIDGE_ENABLED && (
+        <Toggle label="Instrumental bridge: when two songs are hard to mix, play the first song's own instrumental for a few bars in between" checked={settings.instrumentalBridge} onChange={(instrumentalBridge) => update({ instrumentalBridge })} />
       )}
       {SCRATCH_ENABLED && (
         <>

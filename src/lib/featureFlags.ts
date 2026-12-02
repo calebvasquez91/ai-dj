@@ -50,8 +50,8 @@ export const SEED_RADIO_ENABLED = true;
 export const STUTTER_ENABLED = true;
 /** Scratching (lib/scratch.ts): beat-quantised scratch patterns over a song, and as a transition bridge. */
 export const SCRATCH_ENABLED = true;
-/** Instrumental bridges (lib/instrumentalBridge.ts): a song morphs into an instrumental, which morphs into the next song. */
-export const INSTRUMENTAL_BRIDGE_ENABLED = false;
+/** Instrumental bridges (lib/instrumentalTwin.ts): when the DJ struggles with a pair, the song hands over to its own "(Instrumental)" twin for a few bars before the next song. Runs only when the person turns it on in Settings. */
+export const INSTRUMENTAL_BRIDGE_ENABLED = true;
 /** DJ EQ moves (lib/djEq.ts): low cuts, bass returns, high lifts and bass swaps on beat and phrase boundaries. */
 export const DJ_EQ_ENABLED = true;
 /** Echo-out (lib/echoOut.ts): a song that ends abruptly echoes into silence, holds 3 to 5 seconds, and the next starts at its peak. */

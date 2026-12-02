@@ -310,6 +310,8 @@ interface PlayerState {
 
   setQueue: (tracks: Track[]) => void;
   enqueue: (track: Track) => void;
+  /** Puts a track at the front of the queue, to play right after the current one (an instrumental bridge puts a song's own instrumental there). */
+  insertNext: (track: Track) => void;
   removeFromQueue: (trackId: string) => void;
   /** `sourcePlaylistTheme` is the playlist's `theme` field when playback was started from a themed playlist (e.g. "spooky"), omitted/null for any other playback — sets activePlaylistTheme so Halloween theming/audio knows to engage. `sourcePlaylistId` is the playlist being played, so a track added to it meanwhile can join the queue (see addTrackToPlaylist). */
   playTrackList: (tracks: Track[], startIndex: number, sourcePlaylistTheme?: string | null, sourcePlaylistId?: string | null) => void;
@@ -628,6 +630,7 @@ export const useStore = create<PlayerState>()(
 
       setQueue: (tracks) => set({ queue: tracks }),
       enqueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
+      insertNext: (track) => set((s) => ({ queue: [track, ...s.queue.filter((t) => t.id !== track.id)] })),
       removeFromQueue: (trackId) =>
         set((s) => ({ queue: s.queue.filter((t) => t.id !== trackId) })),
 

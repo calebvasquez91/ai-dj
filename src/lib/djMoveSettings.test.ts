@@ -17,6 +17,9 @@ describe("parseDjMoveSettings", () => {
     expect(DJ_MOVE_DEFAULTS.djEq).toBe(false);
     expect(DJ_MOVE_DEFAULTS.stutter).toBe(false);
     expect(DJ_MOVE_DEFAULTS.scratch).toBe(false);
+    expect(DJ_MOVE_DEFAULTS.instrumentalBridge).toBe(false);
+    expect(parseDjMoveSettings(JSON.stringify({ instrumentalBridge: true })).instrumentalBridge).toBe(true);
+    expect(parseDjMoveSettings(JSON.stringify({ instrumentalBridge: "yes" })).instrumentalBridge).toBe(false);
     expect(DJ_MOVE_DEFAULTS.autoRadio).toBe(false);
     expect(parseDjMoveSettings(JSON.stringify({ autoRadio: true })).autoRadio).toBe(true);
     expect(parseDjMoveSettings(JSON.stringify({ autoRadio: "yes" })).autoRadio).toBe(false);

@@ -46,10 +46,12 @@ import {
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
 import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
+import { planTwinBridge } from "@/lib/instrumentalTwin";
+import { meanEnergy } from "@/lib/track-sequencing";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
-import { DJ_EQ_ENABLED, GENRE_TRANSITIONS_ENABLED, SCRATCH_ENABLED, STUTTER_ENABLED, SONG_SYNC_ENABLED, STEM_FEATURES_ENABLED, VOCAL_MASHUP_ENABLED } from "@/lib/featureFlags";
+import { DJ_EQ_ENABLED, GENRE_TRANSITIONS_ENABLED, INSTRUMENTAL_BRIDGE_ENABLED, SCRATCH_ENABLED, STUTTER_ENABLED, SONG_SYNC_ENABLED, STEM_FEATURES_ENABLED, VOCAL_MASHUP_ENABLED } from "@/lib/featureFlags";
 import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
 import { ALIGNED_MAX_HOLD_MS, incomingIsLoading, incomingIsReady, MAX_INCOMING_HOLD_MS, NATURAL_END_HOLD_LEAD_SEC, needsEntrySeek, shouldHoldForIncoming, shouldPreloadNext, type IncomingState } from "@/lib/nextTrackPreload";
 import { playbackUrl } from "@/lib/instrumentalMode";
@@ -636,6 +638,14 @@ export function DualDeckStage() {
   const songSyncRef = useRef<ActiveSongSync | null>(null);
   const songSyncStartingRef = useRef(false);
   const songSyncTriedRef = useRef<string | null>(null);
+  /**
+   * An instrumental bridge in progress (lib/instrumentalTwin.ts): song A hands over to its own instrumental, the instrumental plays `holdBars` bars, then it moves on to song B. The twin is put at
+   * the front of the queue (so the ordinary A-to-twin transition and the later twin-to-B one do the moving) and this remembers the three songs; `morphStartSec` is set once the twin is playing: the
+   * point in the twin at which it starts its move to B.
+   */
+  const twinBridgeRef = useRef<{ aId: string; twinId: string; bId: string; holdBars: number; morphStartSec: number | null } | null>(null);
+  /** The pair a bridge was last considered for, so each pair is judged once. */
+  const twinBridgeTriedRef = useRef<string | null>(null);
   const songSyncPlanCacheRef = useRef<{ key: string; plan: SongSyncPlan | null } | null>(null);
   const ambientResumeAfterRef = useRef(0);
   // A local track ending into a YouTube track (or vice versa) has no shared
@@ -4370,6 +4380,45 @@ export function DualDeckStage() {
       // fallback (no trusted tempo), which would read as "nothing to morph" and, being remembered per pair, rule the
       // morph out for good before the next song's tempo had even been read.
       const analysesReadyForSync = analysesStored(state.trackAnalysis, [track.id, nextTrack.id]);
+
+      // ---- Instrumental bridge (lib/instrumentalTwin.ts), when the person has it on ----
+      // The bridge only holds while the three songs are where it left them: A playing with its twin next, or the twin playing with B next. Anything else (a skip, a re-order) drops it.
+      const bridge = twinBridgeRef.current;
+      if (bridge && !((track.id === bridge.aId && nextTrack.id === bridge.twinId) || (track.id === bridge.twinId && nextTrack.id === bridge.bId))) twinBridgeRef.current = null;
+      const activeBridge = twinBridgeRef.current;
+      const bridgeTwinPlaying = activeBridge != null && track.id === activeBridge.twinId;
+      useDjMoves.getState().load(); // the person's saved switches (a no-op once read), in case no settings panel has been opened this visit
+      if (INSTRUMENTAL_BRIDGE_ENABLED && useDjMoves.getState().settings.instrumentalBridge && !activeBridge && analysesReadyForSync && !state.forcedTransitionId) {
+        const bridgePair = `${track.id}>${nextTrack.id}`;
+        if (twinBridgeTriedRef.current !== bridgePair) {
+          twinBridgeTriedRef.current = bridgePair; // judged once per pair
+          const plan = planTwinBridge({
+            a: { track, analysis: currentAnalysis, energy: meanEnergy(currentAnalysis.waveformPeaks), stemsReady: false },
+            b: { track: nextTrack, analysis: getAnalysis(nextTrack.id), energy: meanEnergy(getAnalysis(nextTrack.id).waveformPeaks), stemsReady: false },
+            library: state.localLibrary,
+            twinBpmOf: (twin) => state.trackAnalysis[twin.id]?.bpm ?? (twin.source === "local" ? twin.bpm ?? null : null),
+            remainingSec: duration - currentTime,
+          });
+          if (plan) {
+            twinBridgeRef.current = { aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, morphStartSec: null };
+            useStore.getState().insertNext(plan.twin);
+            useDjMoves.getState().setReadout("bridge", plan.readout);
+            // The twin plays only a few bars before its move to B (a Song Sync morph needs its whole file decoded, which for a long file takes more than the morph is allowed to wait): decode it now, while
+            // A still has most of its time, and the later start finds it ready (decodeTrackBuffer keeps what it decodes).
+            const decodeCtx = audioCtxRef.current;
+            if (decodeCtx && plan.twin.source === "local") void decodeTrackBuffer(decodeCtx, playUrl(plan.twin)).catch(() => {});
+            return; // the queue changed under this tick: the next tick plans the move into the twin
+          }
+        }
+      }
+      // The twin is playing: it holds for holdBars bars from where it came in, then moves on to B. Until then nothing else (a breakdown, a drop, a mashup) may take it away; near the end of the file the hold gives up.
+      let bridgeDue = false;
+      if (bridgeTwinPlaying && activeBridge) {
+        const barSec = (4 * 60) / (currentAnalysis.bpm > 0 ? currentAnalysis.bpm : 120);
+        if (activeBridge.morphStartSec == null) activeBridge.morphStartSec = Math.min(currentTime + activeBridge.holdBars * barSec, Math.max(currentTime, duration - 25));
+        bridgeDue = currentTime >= activeBridge.morphStartSec;
+        if (!bridgeDue) return;
+      }
       if (SONG_SYNC_ENABLED && state.songSyncAuto && analysesReadyForSync && nextTrack.source === "local" && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
         const pair = `${track.id}>${nextTrack.id}`;
         if (songSyncTriedRef.current !== pair) {
@@ -4387,11 +4436,13 @@ export function DualDeckStage() {
           if (!syncPlan) {
             songSyncTriedRef.current = pair; // nothing to morph for this pair: the ordinary transition below
           } else {
-            const decision = songSyncTrigger({
-              beatsUntilMixOut: beatsUntilMixOut(currentTime, duration, currentAnalysis.bpm),
-              morphBars: syncPlan.morphBars,
-              section: sectionLabelAt(currentAnalysis.songMap, currentTime),
-            });
+            const decision = bridgeTwinPlaying
+              ? "start" // the hold is over (bridgeDue): the twin starts its morph into B now
+              : songSyncTrigger({
+                  beatsUntilMixOut: beatsUntilMixOut(currentTime, duration, currentAnalysis.bpm),
+                  morphBars: syncPlan.morphBars,
+                  section: sectionLabelAt(currentAnalysis.songMap, currentTime),
+                });
             if (decision === "wait") return;
             songSyncTriedRef.current = pair;
             void startSongSync(nextTrack);
@@ -4512,7 +4563,7 @@ export function DualDeckStage() {
       // that could otherwise fire well before a track's had any real airtime.
       // A song that is still being fetched moves the natural-end start earlier by the hold's room (see NATURAL_END_HOLD_LEAD_SEC); a ready one starts at the usual moment.
       const naturalEndLeadSec = nextTrack.source === "local" && incomingPending(nextTrack, plan.incomingEntryOffsetSec) ? NATURAL_END_HOLD_LEAD_SEC : 0;
-      const nearNaturalEnd = duration - currentTime <= clampedWindow + naturalEndLeadSec;
+      const nearNaturalEnd = bridgeDue || duration - currentTime <= clampedWindow + naturalEndLeadSec;
       const pastActiveCap = currentTime >= MAX_ACTIVE_PLAY_SEC - clampedWindow;
       const voiceCutoffAtSec =
         STEM_FEATURES_ENABLED && state.voiceCut.enabled ? voiceCutoffSec(state.trackVoiceMaps[track.id], duration) : null;

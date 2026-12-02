@@ -148,7 +148,8 @@ function describeSource(source: InstrumentalSource): string {
   return source.kind === "library" ? `${source.track.artist} - ${source.track.title}` : `${source.of.title} (instrumental, from its stems)`;
 }
 
-function describeReason(r: BridgeReason): string {
+/** A reason for a bridge in words, for the readout. */
+export function describeBridgeReason(r: BridgeReason): string {
   return r.kind === "bpm-gap" ? `tempo gap of ${r.bpmDelta} BPM` : r.kind === "key-clash" ? "the keys clash" : `energy jump of ${r.jump}`;
 }
 
@@ -168,7 +169,7 @@ export function planInstrumentalBridge(args: { a: BridgeSide; b: BridgeSide; lib
       { step: "instrumental", label: `Instrumental: ${name}`, bars: holdBars },
       { step: "morph-to-next", label: `The instrumental morphs into ${args.b.track.title}` },
     ],
-    readout: `${args.a.track.title} → instrumental (${name}, ${holdBars} bars) → ${args.b.track.title} · ${need.reasons.map(describeReason).join(", ")}`,
+    readout: `${args.a.track.title} → instrumental (${name}, ${holdBars} bars) → ${args.b.track.title} · ${need.reasons.map(describeBridgeReason).join(", ")}`,
     reasons: need.reasons,
   };
 }

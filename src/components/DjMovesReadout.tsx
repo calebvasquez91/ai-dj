@@ -10,7 +10,7 @@ const ROWS: { kind: DjMoveKind; label: string; enabled: boolean; on: (s: ReturnT
   { kind: "stutter", label: "Stutter", enabled: STUTTER_ENABLED, on: (s) => s.stutter },
   { kind: "scratch", label: "Scratch", enabled: SCRATCH_ENABLED, on: (s) => s.scratch },
   { kind: "echoOut", label: "Echo-out", enabled: ECHO_OUT_ENABLED, on: () => true },
-  { kind: "bridge", label: "Instrumental bridge", enabled: INSTRUMENTAL_BRIDGE_ENABLED, on: () => true },
+  { kind: "bridge", label: "Instrumental bridge", enabled: INSTRUMENTAL_BRIDGE_ENABLED, on: (s) => s.instrumentalBridge },
 ];
 
 /**
