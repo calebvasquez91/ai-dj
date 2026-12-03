@@ -4,7 +4,7 @@ import type { Track } from "@/types/music";
 
 const song = (id: string): Track => ({ id, title: id, artist: id, durationSec: 200, addedAt: 0, source: "local", sourceUrl: `x/${id}` }) as Track;
 const [a, twin, b, c] = [song("a"), song("twin"), song("b"), song("c")];
-const bridge = { aId: "a", twinId: "twin", bId: "b", holdBars: 4, morphStartSec: null, twinUrl: "x/twin", twinWasAfter: null };
+const bridge = { aId: "a", twinId: "twin", bId: "b", holdBars: 4, twinBpm: 100, morphStartSec: null, twinUrl: "x/twin", twinWasAfter: null };
 const initial = useStore.getState();
 
 beforeEach(() => {
@@ -48,10 +48,16 @@ describe("shuffle's AI pick and an instrumental bridge", () => {
 });
 
 describe("insertNext", () => {
-  it("puts the track first and never leaves it queued twice", () => {
+  it("moves a queued copy to the front rather than adding another", () => {
     useStore.setState({ queue: [b, c, twin] });
     useStore.getState().insertNext(twin);
     expect(useStore.getState().queue.map((t) => t.id)).toEqual(["twin", "b", "c"]);
+  });
+
+  it("leaves a second copy the person queued where it is", () => {
+    useStore.setState({ queue: [b, twin, c, twin] });
+    useStore.getState().insertNext(twin);
+    expect(useStore.getState().queue.map((t) => t.id)).toEqual(["twin", "b", "c", "twin"]);
   });
 });
 
@@ -72,6 +78,13 @@ describe("takeBackTwin: undoing the bridge's move of the twin", () => {
     useStore.setState({ queue: [twin, c] });
     useStore.getState().takeBackTwin("twin", "b");
     expect(useStore.getState().queue.map((t) => t.id)).toEqual(["c", "twin"]);
+  });
+
+  it("takes only the bridge's copy, not one the person added to the queue after it", () => {
+    useStore.setState({ queue: [twin, b, c] });
+    useStore.getState().enqueue(twin);
+    useStore.getState().takeBackTwin("twin", null);
+    expect(useStore.getState().queue.map((t) => t.id)).toEqual(["b", "c", "twin"]);
   });
 
   it("does nothing once the twin has left the queue", () => {

@@ -10,9 +10,9 @@ export const PRELOAD_LEAD_SEC = 90;
 /** ...but not in the first moments of a song: the deck stage is still settling then. */
 export const PRELOAD_MIN_ELAPSED_SEC = 3;
 
-/** True when it is time to load the next song into the idle deck. */
-export function shouldPreloadNext(remainingSec: number, elapsedSec: number): boolean {
-  return Number.isFinite(remainingSec) && remainingSec > 0 && remainingSec <= PRELOAD_LEAD_SEC && elapsedSec >= PRELOAD_MIN_ELAPSED_SEC;
+/** True when it is time to load the next song into the idle deck. `movingOnEarly`: the playing song hands over long before its end (an instrumental bridge's twin), so the lead time says nothing about when. */
+export function shouldPreloadNext(remainingSec: number, elapsedSec: number, movingOnEarly = false): boolean {
+  return Number.isFinite(remainingSec) && remainingSec > 0 && (movingOnEarly || remainingSec <= PRELOAD_LEAD_SEC) && elapsedSec >= PRELOAD_MIN_ELAPSED_SEC;
 }
 
 /** HTMLMediaElement.NETWORK_LOADING: the browser is fetching media data. */

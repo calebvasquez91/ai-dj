@@ -123,6 +123,17 @@ describe("planTwinBridge", () => {
     expect(plan?.readout).toContain("tempo gap of 12 BPM");
   });
 
+  it("passes over an instrumental without a fitting tempo, even the one closest in length", () => {
+    const close = track("Thumbs (Instrumental)", "Sabrina Carpenter", { durationSec: 201 });
+    const fits = track("Thumbs (Instrumental)", "Sabrina Carpenter", { durationSec: 230 });
+    const plan = planTwinBridge({ ...base, library: [song, close, fits, next], twinBpmOf: (t) => (t.id === fits.id ? 100 : null), a: side(song, 100), b: side(next, 112) });
+    expect(plan?.twin).toBe(fits);
+  });
+
+  it("counts the twin's bars in the playing song's octave, so a half or double reading does not change the hold", () => {
+    for (const reading of [50, 100, 200]) expect(planTwinBridge({ ...base, twinBpmOf: () => reading, a: side(song, 100), b: side(next, 112) })?.twinBpm, String(reading)).toBeCloseTo(100);
+  });
+
   it("holds the instrumental longer across a large gap", () => {
     expect(planTwinBridge({ ...base, a: side(song, 100), b: side(next, 140) })?.holdBars).toBe(8);
   });
@@ -167,7 +178,7 @@ describe("bridgeEnergy", () => {
   });
 });
 
-const bridge: TwinBridge = { aId: "a", twinId: "t", bId: "b", holdBars: 4, morphStartSec: null, twinUrl: "u", twinWasAfter: null };
+const bridge: TwinBridge = { aId: "a", twinId: "t", bId: "b", holdBars: 4, twinBpm: 100, morphStartSec: null, twinUrl: "u", twinWasAfter: null };
 
 describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
   it("stands while A plays with its twin next, and while the twin plays with B next", () => {
@@ -179,7 +190,7 @@ describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
     expect(reviewBridge({ ...bridge, morphStartSec: 55 }, "b", "c")).toEqual({ bridge: null, removeTwin: false });
   });
 
-  it("ends when the switch is turned off before the twin plays, and lets a twin already playing finish", () => {
+  it("ends when the switch (or Auto-DJ) is turned off before the twin plays, and lets a twin already playing finish", () => {
     expect(reviewBridge(bridge, "a", "t", false)).toEqual({ bridge: null, removeTwin: true });
     expect(reviewBridge(bridge, "t", "b", false)).toEqual({ bridge, removeTwin: false });
   });

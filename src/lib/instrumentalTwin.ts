@@ -3,7 +3,7 @@
 // tempo and key, so the first step is an easy blend, and the instrumental gives the next change room to happen without a vocal fighting it. Pure: this decides whether and with which
 // twin; the deck engine (components/DualDeckStage.tsx) plays it, behind INSTRUMENTAL_BRIDGE_ENABLED and the person's own switch.
 import { eligibleTracks } from "@/lib/curate/eligibility";
-import { BRIDGE_BARS, bridgeNeed, describeBridgeReason, isInstrumentalTrack, trustedBpm, type BridgeReason, type BridgeSide } from "@/lib/instrumentalBridge";
+import { BRIDGE_BARS, bridgeNeed, describeBridgeReason, foldTempo, isInstrumentalTrack, trustedBpm, type BridgeReason, type BridgeSide } from "@/lib/instrumentalBridge";
 import { splitArtists } from "@/lib/searchResults";
 import { bestTempoRatio } from "@/lib/tempoRatio";
 import { meanEnergy } from "@/lib/track-sequencing";
@@ -50,8 +50,8 @@ export function primaryArtistKey(artist: string): string {
   return first.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-/** The instrumental version of `track` in `library`: the same song and artist, marked as an instrumental, and allowed (not Do-Not-Play, not Halloween). Null when there is none, or when `track` is itself an instrumental. */
-export function findInstrumentalTwin(track: Track, library: readonly Track[], instrumentalnessOf?: (track: Track) => number | null): Track | null {
+/** The instrumental version of `track` in `library`: the same song and artist, marked as an instrumental, allowed (not Do-Not-Play, not Halloween) and passing `accept` when one is given. Null when there is none, or when `track` is itself an instrumental. */
+export function findInstrumentalTwin(track: Track, library: readonly Track[], instrumentalnessOf?: (track: Track) => number | null, accept?: (candidate: Track) => boolean): Track | null {
   if (isInstrumentalTrack(track)) return null;
   const key = songKey(track.title);
   const artist = primaryArtistKey(track.artist);
@@ -61,6 +61,7 @@ export function findInstrumentalTwin(track: Track, library: readonly Track[], in
     if (candidate.id === track.id) continue;
     if (!isInstrumentalTrack(candidate, instrumentalnessOf?.(candidate))) continue;
     if (songKey(candidate.title) !== key || primaryArtistKey(candidate.artist) !== artist) continue;
+    if (accept && !accept(candidate)) continue; // judged before the closest in length is chosen, so one unfit instrumental does not hide a fit one
     found.push(candidate);
   }
   const allowed = eligibleTracks(found, { explicitPolicy: "any", allowHalloween: false }).tracks;
@@ -79,6 +80,8 @@ export interface TwinBridgePlan {
   twin: Track;
   /** How many bars the instrumental plays before it moves on to the next song. */
   holdBars: number;
+  /** The twin's tempo, folded to the playing song's octave: what its bars are counted in (a half- or double-tempo reading would double or halve the hold). */
+  twinBpm: number;
   reasons: BridgeReason[];
   /** One line for the DJ readout. */
   readout: string;
@@ -103,13 +106,13 @@ export function planTwinBridge(args: {
   if (args.remainingSec < TWIN_MIN_ROOM_SEC) return null;
   const need = bridgeNeed(a, b);
   if (!need.needed) return null;
-  const twin = findInstrumentalTwin(a.track, args.library, args.instrumentalnessOf);
+  const twin = findInstrumentalTwin(a.track, args.library, args.instrumentalnessOf, (candidate) => twinTempoMatches(tempoA, args.twinBpmOf(candidate)));
   if (!twin || twin.id === b.track.id) return null;
-  if (!twinTempoMatches(tempoA, args.twinBpmOf(twin))) return null;
   const holdBars = need.large ? BRIDGE_BARS.long : BRIDGE_BARS.short;
   return {
     twin,
     holdBars,
+    twinBpm: foldTempo(tempoA, args.twinBpmOf(twin) ?? tempoA),
     reasons: need.reasons,
     readout: `${a.track.title} → its instrumental (${holdBars} bars) → ${b.track.title} · ${need.reasons.map(describeBridgeReason).join(", ")}`,
   };
@@ -126,6 +129,8 @@ export interface TwinBridge {
   twinId: string;
   bId: string;
   holdBars: number;
+  /** The tempo the hold's bars are counted in (TwinBridgePlan.twinBpm). */
+  twinBpm: number;
   /** The point in the twin at which it starts its move to B; null until the twin is playing. */
   morphStartSec: number | null;
   /** The twin file decoded ahead of time, to be released when the bridge is over. */
@@ -140,7 +145,7 @@ export function bridgeHoldsQueue(bridge: TwinBridge | null, currentId: string): 
 }
 
 /**
- * What becomes of a bridge when the playing song, the next one or the switch has changed. While A plays with its twin next, it stands (unless the switch has been turned off). While the twin
+ * What becomes of a bridge when the playing song, the next one or the switch has changed. While A plays with its twin next, it stands (unless the switch, or Auto-DJ, has been turned off). While the twin
  * plays it stands too, and a new next song becomes its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the bridge's move of the twin has to be
  * undone: not for the song that is playing, and not once the twin has had its turn (a copy in the queue after that was put there by the person).
  */

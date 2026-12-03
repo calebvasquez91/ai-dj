@@ -2038,7 +2038,8 @@ export function DualDeckStage() {
       if (!state.isPlaying || !track || !nextTrack || !nextIsPreloadable) return;
       const activeEl = deckEl(activeId);
       if (!activeEl || !idleEl || !Number.isFinite(activeEl.duration) || activeEl.duration <= 0) return;
-      if (!shouldPreloadNext(activeEl.duration - activeEl.currentTime, activeEl.currentTime)) return;
+      // (a bridge's instrumental moves on after a few bars, long before its end: its next song loads as soon as it has settled)
+      if (!shouldPreloadNext(activeEl.duration - activeEl.currentTime, activeEl.currentTime, state.twinBridge?.twinId === track.id)) return;
       const url = playUrl(nextTrack);
       const pre = preloadedRef.current;
       if (pre && pre.deckId === idleId && pre.trackId === nextTrack.id && pre.url === url && idleEl.getAttribute("src") === url) return;
@@ -4360,6 +4361,20 @@ export function DualDeckStage() {
         return;
       }
 
+      // ---- A bridge in progress is reviewed first, ahead of the Auto-DJ-off branch below, which must not leave the app's instrumental queued ----
+      // A skip, a re-order, or the bridge switch or Auto-DJ going off is judged here (reviewBridge): the bridge stands, takes a new destination, or ends and undoes its move of the twin.
+      useDjMoves.getState().load(); // the person's saved switches (a no-op once read), in case no settings panel has been opened this visit
+      const bridgeOn = INSTRUMENTAL_BRIDGE_ENABLED && state.autoDjEnabled && useDjMoves.getState().settings.instrumentalBridge;
+      if (state.twinBridge) {
+        const reviewed = reviewBridge(state.twinBridge, track.id, nextTrack.id, bridgeOn);
+        if (reviewed.bridge !== state.twinBridge) {
+          useStore.getState().setTwinBridge(reviewed.bridge);
+          if (!bridgeOn) useStore.getState().setTwinBridgeJudged(null); // switched back on, this pair is judged again
+          if (reviewed.removeTwin) useStore.getState().takeBackTwin(state.twinBridge.twinId, state.twinBridge.twinWasAfter);
+          return; // the bridge or the queue changed under this tick: judged again on the next
+        }
+      }
+
       if (!state.autoDjEnabled) {
         const plan = planSimpleFade(AUTO_DJ_OFF_FADE_SEC);
         const clampedWindow = Math.min(plan.windowSec, duration / 2);
@@ -4391,18 +4406,6 @@ export function DualDeckStage() {
 
       // ---- Instrumental bridge (lib/instrumentalTwin.ts), when the person has it on ----
       // Song A hands over to its own instrumental, which holds a few bars and moves on to B. The twin is put at the front of the queue, so the ordinary A-to-twin and twin-to-B transitions do the moving.
-      // A skip, a re-order or the switch going off is reviewed here (reviewBridge): the bridge stands, takes a new destination, or ends and undoes its move of the twin.
-      useDjMoves.getState().load(); // the person's saved switches (a no-op once read), in case no settings panel has been opened this visit
-      const bridgeOn = INSTRUMENTAL_BRIDGE_ENABLED && useDjMoves.getState().settings.instrumentalBridge;
-      if (state.twinBridge) {
-        const reviewed = reviewBridge(state.twinBridge, track.id, nextTrack.id, bridgeOn);
-        if (reviewed.bridge !== state.twinBridge) {
-          useStore.getState().setTwinBridge(reviewed.bridge);
-          if (!bridgeOn) useStore.getState().setTwinBridgeJudged(null); // switched back on, this pair is judged again
-          if (reviewed.removeTwin) useStore.getState().takeBackTwin(state.twinBridge.twinId, state.twinBridge.twinWasAfter);
-          return; // the bridge or the queue changed under this tick: judged again on the next
-        }
-      }
       const activeBridge = state.twinBridge;
       const bridgeTwinPlaying = activeBridge != null && track.id === activeBridge.twinId;
       // A mashup would lay a song over its own instrumental (one tempo, one key: the very match it looks for): the hand-over into the twin stays an ordinary one.
@@ -4422,13 +4425,14 @@ export function DualDeckStage() {
           if (plan) {
             const twinUrl = plan.twin.source === "local" ? playUrl(plan.twin) : null;
             const queuedAt = state.queue.findIndex((t) => t.id === plan.twin.id); // it may already be further down (a shuffle of the whole library); never first, which is B
-            useStore.getState().setTwinBridge({ aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, morphStartSec: null, twinUrl, twinWasAfter: queuedAt > 0 ? state.queue[queuedAt - 1].id : null });
+            useStore.getState().setTwinBridge({ aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, twinBpm: plan.twinBpm, morphStartSec: null, twinUrl, twinWasAfter: queuedAt > 0 ? state.queue[queuedAt - 1].id : null });
             useStore.getState().insertNext(plan.twin);
             useDjMoves.getState().setReadout("bridge", plan.readout);
             // The twin plays only a few bars before its move to B (a Song Sync morph needs its whole file decoded, which for a long file takes more than the morph is allowed to wait): decode it now, while
-            // A still has most of its time, and the later start finds it ready (decodeTrackBuffer keeps what it decodes).
+            // A still has most of its time, and the later start finds it ready (decodeTrackBuffer keeps what it decodes). Only when that move can be a morph: nothing else reads the decoded file.
             const decodeCtx = audioCtxRef.current;
-            if (decodeCtx && twinUrl) {
+            const willMorph = SONG_SYNC_ENABLED && state.songSyncAuto && planSongSync(buildSyncReport({ current: { track: plan.twin, analysis: getAnalysis(plan.twin.id) }, next: { track: nextTrack, analysis: getAnalysis(nextTrack.id) } })).ok;
+            if (decodeCtx && twinUrl && willMorph) {
               void decodeTrackBuffer(decodeCtx, twinUrl)
                 .then(() => {
                   if (useStore.getState().twinBridge?.twinUrl !== twinUrl) releaseTwinBuffer(mashupBufferCacheRef.current, twinUrl); // the bridge ended while the file was decoding
@@ -4442,7 +4446,7 @@ export function DualDeckStage() {
       // The twin is playing: it holds for holdBars bars from where it came in, then moves on to B. Until then nothing else (a breakdown, a drop, a mashup) may take it away; near the end of the file the hold gives up.
       let bridgeDue = false;
       if (bridgeTwinPlaying && activeBridge) {
-        const holdEnd = activeBridge.morphStartSec ?? twinHoldEndSec(currentTime, activeBridge.holdBars, currentAnalysis.bpm, duration);
+        const holdEnd = activeBridge.morphStartSec ?? twinHoldEndSec(currentTime, activeBridge.holdBars, activeBridge.twinBpm, duration);
         if (activeBridge.morphStartSec == null) useStore.getState().setTwinBridge({ ...activeBridge, morphStartSec: holdEnd });
         bridgeDue = currentTime >= holdEnd;
         if (!bridgeDue) return;
@@ -4564,7 +4568,8 @@ export function DualDeckStage() {
           useDjWeights.getState().categoryWeights,
           { track, analysis: currentAnalysis },
           { track: nextTrack, analysis: nextAnalysis },
-          { currentElapsedSec: currentTime }
+          // (a bridge whose hold is over starts at once, with no time to glide the instrumental's tempo first)
+          { currentElapsedSec: currentTime, noGlide: bridgeDue }
         )
       );
       const clampedWindow = Math.min(

@@ -730,16 +730,20 @@ export const LOOP_REPEAT_TRANSITION_IDS: readonly string[] = Object.entries(TRAN
   .filter(([, effect]) => effect === "loop-roll" || effect === "loop-hold")
   .map(([id]) => id);
 
+/** Transition ids that want the outgoing song's tempo glided toward the next one's before the blend (DualDeckStage's startTempoRamp): a start with no time for that leaves them out. */
+export const TEMPO_RAMP_TRANSITION_IDS: readonly string[] = transitions.filter((t) => t.category === "tempo-ramp").map((t) => t.id);
+
 /**
  * planTransition's arguments for A -> B under `state`. `ignoreOverrides` drops a pinned or re-rolled pick, giving
- * "what auto-scoring alone would choose" (used to learn from the user's overrides); the stem rules still apply.
+ * "what auto-scoring alone would choose" (used to learn from the user's overrides); the stem rules still apply. `noGlide`: the mix starts at once, so no Tempo
+ * Ramp is picked for it (one the person pinned still is).
  */
 export function planArgsFromState(
   state: PlanningState,
   categoryWeights: Partial<Record<TransitionCategory, number>>,
   current: PlanTransitionArgs["current"],
   next: PlanTransitionArgs["next"],
-  opts: { currentElapsedSec?: number | null; ignoreOverrides?: boolean } = {}
+  opts: { currentElapsedSec?: number | null; ignoreOverrides?: boolean; noGlide?: boolean } = {}
 ): PlanTransitionArgs {
   const stemReady = Boolean(state.stemAvailability[next.track.id]);
   const rerolled = opts.ignoreOverrides ? [] : state.rerolledTransitionIds;
@@ -758,6 +762,7 @@ export function planArgsFromState(
       ...(stemReady ? [] : ["vocal-layering"]),
       ...(TRANSITION_FX_ENABLED ? [] : FX_SOUND_TRANSITION_IDS),
       ...LOOP_REPEAT_TRANSITION_IDS,
+      ...(opts.noGlide ? TEMPO_RAMP_TRANSITION_IDS : []),
     ],
     vocalStemReady: stemReady,
     varietyBias: state.djVarietyBias,

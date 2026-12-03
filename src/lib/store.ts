@@ -311,7 +311,7 @@ interface PlayerState {
 
   setQueue: (tracks: Track[]) => void;
   enqueue: (track: Track) => void;
-  /** Puts a track at the front of the queue, to play right after the current one (an instrumental bridge puts a song's own instrumental there). */
+  /** Puts a track at the front of the queue, to play right after the current one (an instrumental bridge puts a song's own instrumental there). A copy already queued is moved there; any further copies stay where they are. */
   insertNext: (track: Track) => void;
   /** The instrumental bridge in progress, if any (lib/instrumentalTwin.ts). Kept here so that whatever reorders the queue can see it. */
   twinBridge: TwinBridge | null;
@@ -319,7 +319,7 @@ interface PlayerState {
   /** The pair ("a>b") a bridge was last considered for, so each pair is judged once; forgotten when the queue is replaced. */
   twinBridgeJudged: string | null;
   setTwinBridgeJudged: (pair: string | null) => void;
-  /** Undoes a bridge's move of its twin to the front: back behind the song it was queued after (the end of the queue if that song has left it), or out of the queue when the bridge brought it in. Does nothing once the twin has left the queue. */
+  /** Undoes a bridge's move of its twin to the front: back behind the song it was queued after (the end of the queue if that song has left it), or out of the queue when the bridge brought it in. Only the first copy is the bridge's; one the person added after it stays. Does nothing once the twin has left the queue. */
   takeBackTwin: (trackId: string, wasAfter: string | null) => void;
   removeFromQueue: (trackId: string) => void;
   /** `sourcePlaylistTheme` is the playlist's `theme` field when playback was started from a themed playlist (e.g. "spooky"), omitted/null for any other playback — sets activePlaylistTheme so Halloween theming/audio knows to engage. `sourcePlaylistId` is the playlist being played, so a track added to it meanwhile can join the queue (see addTrackToPlaylist). */
@@ -511,6 +511,12 @@ async function fetchSimilarArtists(artist: string): Promise<string[]> {
   }
 }
 
+/** `queue` without its first copy of the track, if it holds one. */
+function withoutFirst(queue: Track[], trackId: string): Track[] {
+  const at = queue.findIndex((t) => t.id === trackId);
+  return at < 0 ? queue : [...queue.slice(0, at), ...queue.slice(at + 1)];
+}
+
 /** What a new queue starts with: no bridge, and no pair already judged for one. */
 const NO_BRIDGE = { twinBridge: null, twinBridgeJudged: null };
 
@@ -643,16 +649,16 @@ export const useStore = create<PlayerState>()(
 
       setQueue: (tracks) => set({ queue: tracks, ...NO_BRIDGE }),
       enqueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
-      insertNext: (track) => set((s) => ({ queue: [track, ...s.queue.filter((t) => t.id !== track.id)] })),
+      insertNext: (track) => set((s) => ({ queue: [track, ...withoutFirst(s.queue, track.id)] })),
       twinBridge: null,
       setTwinBridge: (twinBridge) => set({ twinBridge }),
       twinBridgeJudged: null,
       setTwinBridgeJudged: (twinBridgeJudged) => set({ twinBridgeJudged }),
       takeBackTwin: (trackId, wasAfter) =>
         set((s) => {
-          const twin = s.queue.find((t) => t.id === trackId);
+          const twin = s.queue.find((t) => t.id === trackId); // the first copy: the bridge put it in front of any the person added
           if (!twin) return {};
-          const rest = s.queue.filter((t) => t.id !== trackId);
+          const rest = withoutFirst(s.queue, trackId);
           if (wasAfter == null) return { queue: rest };
           const behind = rest.findIndex((t) => t.id === wasAfter);
           const at = behind < 0 ? rest.length : behind + 1;

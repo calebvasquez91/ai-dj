@@ -134,6 +134,16 @@ describe("with transition FX off (Song Sync Mode)", () => {
   });
 });
 
+describe("a mix that starts at once", () => {
+  it("leaves the Tempo Ramp out only when asked to", () => {
+    const state = { ...base, forcedTransitionId: null, rerolledTransitionIds: [] };
+    const side = (id: string) => ({ track: { id, title: id, artist: id, durationSec: 240, addedAt: 0, source: "local" as const, sourceUrl: id }, analysis: { bpm: 128, bpmConfidence: 0.8, beatGridOffsetSec: 0, energyOnsetSec: 0, key: null, keyConfidence: 0, camelotKey: null, breakdownAtSec: null, dropAtSec: null, buildDropPairs: [], waveformPeaks: [], fallback: false } });
+    const ids = (noGlide: boolean) => planArgsFromState(state, {}, side("a"), side("b"), { noGlide }).excludeTransitionIds ?? [];
+    expect(ids(true)).toContain("tempo-ramp-blend");
+    expect(ids(false)).not.toContain("tempo-ramp-blend");
+  });
+});
+
 describe("planTransition has one entry point", () => {
   // Every planner (deck preview, sync readout, AI FX briefing, DualDeckStage) must build its arguments with
   // planArgsFromState; a hand-assembled planTransition({...}) is how they drifted apart before.
