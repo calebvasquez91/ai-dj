@@ -16,7 +16,7 @@ export const TWIN_TEMPO_TOLERANCE = 0.03;
 export const TWIN_MIN_ROOM_SEC = 40;
 
 /** Words that mark a bracket as a tag about the edit or the file, not part of the song's name. */
-const EDIT_WORDS = /\b(clean|dirty|explicit|edit|remix|mix|rework|bootleg|instrumental|karaoke|version|radio|extended|club|vip|acapella|acap|intro|outro|quick hit|short|transition|clap|lyrics?|video|audio|official|hd|4k|bpm|blend|flip|redrum|feat|ft|featuring)\b/;
+const EDIT_WORDS = /\b(clean|dirty|explicit|edit|remix|mix|rework|bootleg|instrumental|karaoke|version|radio|extended|club|vip|acapella|acap|intro|outro|quick hit|short|transition|clap|lyrics?|video|audio|official|hd|4k|bpm|blend|flip|redrum|refunk|acappella|party starter|snip hitz|hype|feat|ft|featuring)\b/;
 /** Markers that ARE part of a song's name, wherever they are written: two parts of a song are two different tunes. */
 const PART_MARKERS = /\b(?:part|pt|vol|volume|chapter|act)\b\.?\s*(?:\d+|[ivx]+\b)?|\b(?:reprise|interlude)\b/g;
 
@@ -29,6 +29,7 @@ export function songKey(title: string): string {
     .toLowerCase()
     .replace(/\(([^()]*)\)|\[([^[\]]*)\]/g, (_, round?: string, square?: string) => {
       const inside = round ?? square ?? "";
+      if (/^\s*\d+\s*$/.test(inside)) return " "; // a copy number such as a file's "(1)"
       return EDIT_WORDS.test(inside) ? ` ${(inside.match(PART_MARKERS) ?? []).join(" ")} ` : ` ${inside} `;
     })
     .replace(/\s[-–—]\s*(instrumental|karaoke)\b.*$/g, " ")
@@ -123,6 +124,8 @@ export interface TwinBridge {
   morphStartSec: number | null;
   /** The twin file decoded ahead of time, to be released when the bridge is over. */
   twinUrl: string | null;
+  /** The song the twin was already queued behind before the bridge moved it to the front (it goes back there if the bridge ends before it plays), or null when the bridge brought it in. */
+  twinWasAfter: string | null;
 }
 
 /** Whether the bridge owns the front of the queue while `currentId` plays: nothing else (the shuffle's AI pick) may reorder it then. */
@@ -132,12 +135,14 @@ export function bridgeHoldsQueue(bridge: TwinBridge | null, currentId: string): 
 
 /**
  * What becomes of a bridge when the playing song or the next one has changed. While A plays with its twin next, it stands. While the twin plays it stands too, and a new next song becomes
- * its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the twin it put in the queue has to come out again (never the song that is playing).
+ * its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the bridge's move of the twin has to be undone: not for the song that is playing, and not
+ * once the twin has had its turn (a copy in the queue after that was put there by the person).
  */
 export function reviewBridge(bridge: TwinBridge, currentId: string, nextId: string): { bridge: TwinBridge | null; removeTwin: boolean } {
-  if (currentId === bridge.aId && nextId === bridge.twinId) return { bridge, removeTwin: false };
+  // Back on A with the twin next (Previous from the instrumental): the bridge stands, and the hold is measured afresh when the twin comes in again.
+  if (currentId === bridge.aId && nextId === bridge.twinId) return { bridge: bridge.morphStartSec == null ? bridge : { ...bridge, morphStartSec: null }, removeTwin: false };
   if (currentId === bridge.twinId && nextId !== bridge.twinId) return { bridge: nextId === bridge.bId ? bridge : { ...bridge, bId: nextId }, removeTwin: false };
-  return { bridge: null, removeTwin: currentId !== bridge.twinId };
+  return { bridge: null, removeTwin: currentId !== bridge.twinId && bridge.morphStartSec == null };
 }
 
 /** The twin's tempo-bar length is counted from where it came in; near the end of its file the hold gives up, leaving TWIN_END_ROOM_SEC for the move to B. */

@@ -316,6 +316,8 @@ interface PlayerState {
   /** The instrumental bridge in progress, if any (lib/instrumentalTwin.ts). Kept here so that whatever reorders the queue can see it. */
   twinBridge: TwinBridge | null;
   setTwinBridge: (bridge: TwinBridge | null) => void;
+  /** Undoes a bridge's move of its twin to the front: back behind the song it was queued after (the end of the queue if that song has left it), or out of the queue when the bridge brought it in. Does nothing once the twin has left the queue. */
+  takeBackTwin: (trackId: string, wasAfter: string | null) => void;
   removeFromQueue: (trackId: string) => void;
   /** `sourcePlaylistTheme` is the playlist's `theme` field when playback was started from a themed playlist (e.g. "spooky"), omitted/null for any other playback — sets activePlaylistTheme so Halloween theming/audio knows to engage. `sourcePlaylistId` is the playlist being played, so a track added to it meanwhile can join the queue (see addTrackToPlaylist). */
   playTrackList: (tracks: Track[], startIndex: number, sourcePlaylistTheme?: string | null, sourcePlaylistId?: string | null) => void;
@@ -522,6 +524,7 @@ async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Part
   const { tracks, enough } = nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
   set({
     queue: tracks,
+    twinBridge: null,
     radioSession: { seedId: seed.id, playedIds: [], similarArtists },
     radioNotice: enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) },
     shuffleSession: null,
@@ -632,11 +635,21 @@ export const useStore = create<PlayerState>()(
       youtubeTokenExpiresAt: null,
       setYoutubeToken: (token, expiresAt) => set({ youtubeAccessToken: token, youtubeTokenExpiresAt: expiresAt }),
 
-      setQueue: (tracks) => set({ queue: tracks }),
+      setQueue: (tracks) => set({ queue: tracks, twinBridge: null }),
       enqueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
       insertNext: (track) => set((s) => ({ queue: [track, ...s.queue.filter((t) => t.id !== track.id)] })),
       twinBridge: null,
       setTwinBridge: (twinBridge) => set({ twinBridge }),
+      takeBackTwin: (trackId, wasAfter) =>
+        set((s) => {
+          const twin = s.queue.find((t) => t.id === trackId);
+          if (!twin) return {};
+          const rest = s.queue.filter((t) => t.id !== trackId);
+          if (wasAfter == null) return { queue: rest };
+          const behind = rest.findIndex((t) => t.id === wasAfter);
+          const at = behind < 0 ? rest.length : behind + 1;
+          return { queue: [...rest.slice(0, at), twin, ...rest.slice(at)] };
+        }),
       removeFromQueue: (trackId) =>
         set((s) => ({ queue: s.queue.filter((t) => t.id !== trackId) })),
 
@@ -648,6 +661,7 @@ export const useStore = create<PlayerState>()(
         set({
           currentTrack: tracks[startIndex] ?? null,
           queue: tracks.slice(startIndex + 1),
+          twinBridge: null,
           history: nextHistory,
           isPlaying: true,
           currentTimeSec: 0,
@@ -1186,6 +1200,7 @@ export const useStore = create<PlayerState>()(
         if (queue.length === 0) {
           set({
             currentTrack: null,
+            twinBridge: null,
             isPlaying: false,
             currentTimeSec: 0,
             history: nextHistory,

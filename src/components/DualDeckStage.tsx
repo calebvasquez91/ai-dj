@@ -449,6 +449,13 @@ const AMBIENT_CROSSFADE_LEAD_SEC = 2;
 /** The URL a deck plays or decodes for a song: its built instrumental when Instrumental mode is on and one exists, else the song itself (always the song while VOCAL_SPLIT_ENABLED is off). */
 const playUrl = (track: { id: string; sourceUrl: string }): string => playbackUrl(track, useStore.getState());
 
+/** Lets go of an instrumental's decoded file (tens of megabytes), unless that song is the one playing. */
+function releaseTwinBuffer(cache: Record<string, AudioBuffer>, url: string) {
+  const playing = useStore.getState().currentTrack;
+  if (playing?.source === "local" && playUrl(playing) === url) return;
+  delete cache[url];
+}
+
 export function DualDeckStage() {
   const audioARef = useRef<HTMLAudioElement>(null);
   const audioBRef = useRef<HTMLAudioElement>(null);
@@ -602,6 +609,13 @@ export function DualDeckStage() {
   const vocalMashupTriedRef = useRef<string | null>(null);
   const vocalMashupPrepRef = useRef(false);
   const mashupBufferCacheRef = useRef<Record<string, AudioBuffer>>({});
+  // An instrumental bridge's decoded file is let go however the bridge ends: reviewed away by the deck loop, or cleared by a new queue.
+  const twinBridgeUrl = useStore((s) => s.twinBridge?.twinUrl ?? null);
+  useEffect(() => {
+    if (!twinBridgeUrl) return;
+    const cache = mashupBufferCacheRef.current;
+    return () => releaseTwinBuffer(cache, twinBridgeUrl);
+  }, [twinBridgeUrl]);
   // Wall-clock (not track-relative) timestamp of the last mashup, since the
   // cooldown needs to span across tracks/transitions, not reset per-track
   // the way ambience's cooldown does.
@@ -4382,10 +4396,9 @@ export function DualDeckStage() {
       if (state.twinBridge) {
         const reviewed = reviewBridge(state.twinBridge, track.id, nextTrack.id);
         if (reviewed.bridge !== state.twinBridge) {
-          if (!reviewed.bridge && state.twinBridge.twinUrl && state.twinBridge.twinId !== track.id) delete mashupBufferCacheRef.current[state.twinBridge.twinUrl]; // over: its decoded file is let go
           useStore.getState().setTwinBridge(reviewed.bridge);
           if (reviewed.removeTwin && state.queue.some((t) => t.id === state.twinBridge!.twinId)) {
-            useStore.getState().removeFromQueue(state.twinBridge.twinId);
+            useStore.getState().takeBackTwin(state.twinBridge.twinId, state.twinBridge.twinWasAfter);
             return; // the queue changed under this tick
           }
           return; // judged again on the next tick, with the bridge as it now is
@@ -4408,13 +4421,20 @@ export function DualDeckStage() {
           });
           if (plan) {
             const twinUrl = plan.twin.source === "local" ? playUrl(plan.twin) : null;
-            useStore.getState().setTwinBridge({ aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, morphStartSec: null, twinUrl });
+            const queuedAt = state.queue.findIndex((t) => t.id === plan.twin.id); // it may already be further down (a shuffle of the whole library); never first, which is B
+            useStore.getState().setTwinBridge({ aId: track.id, twinId: plan.twin.id, bId: nextTrack.id, holdBars: plan.holdBars, morphStartSec: null, twinUrl, twinWasAfter: queuedAt > 0 ? state.queue[queuedAt - 1].id : null });
             useStore.getState().insertNext(plan.twin);
             useDjMoves.getState().setReadout("bridge", plan.readout);
             // The twin plays only a few bars before its move to B (a Song Sync morph needs its whole file decoded, which for a long file takes more than the morph is allowed to wait): decode it now, while
             // A still has most of its time, and the later start finds it ready (decodeTrackBuffer keeps what it decodes).
             const decodeCtx = audioCtxRef.current;
-            if (decodeCtx && twinUrl) void decodeTrackBuffer(decodeCtx, twinUrl).catch(() => {});
+            if (decodeCtx && twinUrl) {
+              void decodeTrackBuffer(decodeCtx, twinUrl)
+                .then(() => {
+                  if (useStore.getState().twinBridge?.twinUrl !== twinUrl) releaseTwinBuffer(mashupBufferCacheRef.current, twinUrl); // the bridge ended while the file was decoding
+                })
+                .catch(() => {});
+            }
             return; // the queue changed under this tick: the next tick plans the move into the twin
           }
         }

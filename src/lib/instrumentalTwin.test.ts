@@ -28,6 +28,10 @@ describe("songKey: the same song under any edit", () => {
     expect(songKey("Thumbs")).not.toBe(songKey("Thumb War"));
   });
 
+  it("ignores the DJ-pool tags seen in the library and a file's copy number", () => {
+    for (const edit of ["(Acappella)", "(Dennis Blaze Refunk)", "(Muzik Junkies Party Starter)", "(Snip Hitz)", "(1)"]) expect(songKey(`Song ${edit}`), edit).toBe("song");
+  });
+
   it("keeps part numbers and reprises, which are different tunes, wherever they are written", () => {
     expect(songKey("Song (Part 1)")).not.toBe(songKey("Song (Part 2) (Instrumental)"));
     expect(songKey("Song (Pt. 1)")).not.toBe(songKey("Song (Pt. 2)"));
@@ -144,12 +148,20 @@ describe("bridgeEnergy", () => {
   });
 });
 
-const bridge: TwinBridge = { aId: "a", twinId: "t", bId: "b", holdBars: 4, morphStartSec: null, twinUrl: "u" };
+const bridge: TwinBridge = { aId: "a", twinId: "t", bId: "b", holdBars: 4, morphStartSec: null, twinUrl: "u", twinWasAfter: null };
 
 describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
   it("stands while A plays with its twin next, and while the twin plays with B next", () => {
     expect(reviewBridge(bridge, "a", "t")).toEqual({ bridge, removeTwin: false });
     expect(reviewBridge(bridge, "t", "b")).toEqual({ bridge, removeTwin: false });
+  });
+
+  it("leaves the queue alone once the instrumental has had its turn, so a copy the person added again stays", () => {
+    expect(reviewBridge({ ...bridge, morphStartSec: 55 }, "b", "c")).toEqual({ bridge: null, removeTwin: false });
+  });
+
+  it("forgets the old hold point when it is back on A (Previous from the instrumental), so the hold is measured afresh", () => {
+    expect(reviewBridge({ ...bridge, morphStartSec: 55 }, "a", "t")).toEqual({ bridge, removeTwin: false });
   });
 
   it("takes a new destination when something else is put next while the twin plays", () => {
