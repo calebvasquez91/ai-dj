@@ -17,6 +17,13 @@ export { snapToBeatGrid } from "@/lib/beat-grid";
 export const MIN_CROSSFADE_SEC = 3;
 export const MAX_CROSSFADE_SEC = 30;
 export const AUTO_DJ_OFF_FADE_SEC = 1.5;
+/** How often the player checks whether an automatic transition is due. A check can come up to this long after the moment it was waiting for. */
+export const AUTO_CHECK_SEC = 0.5;
+
+/** Whether the hand-over at a song's natural end starts at this check: one check early, so that the whole window still fits before the file ends. */
+export function naturalEndDue(remainingSec: number, windowSec: number, extraLeadSec = 0): boolean {
+  return remainingSec <= windowSec + extraLeadSec + AUTO_CHECK_SEC;
+}
 /** Auto-DJ never lets a track ride past this much active playback before forcing a transition into the next queued track, regardless of the file's real length. */
 export const MAX_ACTIVE_PLAY_SEC = 150;
 /**

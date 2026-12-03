@@ -213,12 +213,14 @@ export const SONG_SYNC_CROSSFADE_STEPS: readonly (readonly [number, number, numb
 ];
 
 /**
- * How the hand-over is timed at the incoming song's tempo: the crossfade lasts SONG_SYNC_CROSSFADE_BARS bars (`crossfadeSec`), but both songs are audible for no more than `maxOverlapSec` of it, so at a slow
- * tempo the first song plays on alone for `startOffsetSec` and the hand-over (`handOverSec`) still ends where the crossfade ends.
+ * How the hand-over is timed at the incoming song's tempo: the crossfade lasts SONG_SYNC_CROSSFADE_BARS bars, but both songs are audible for no more than `maxOverlapSec` of it, so at a slow tempo the first
+ * song plays on alone for `startOffsetSec` and the hand-over (`handOverSec`) still ends where the crossfade ends. Nor for less than `minOverlapSec`: at a fast tempo the crossfade (`crossfadeSec`) is that
+ * much longer than the bars.
  */
-export function songSyncHandOverTiming(bpmTo: number, maxOverlapSec: number): { crossfadeSec: number; handOverSec: number; startOffsetSec: number } {
-  const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / (bpmTo > 0 ? bpmTo : 120);
-  const handOverSec = Math.min(crossfadeSec, maxOverlapSec);
+export function songSyncHandOverTiming(bpmTo: number, maxOverlapSec: number, minOverlapSec: number): { crossfadeSec: number; handOverSec: number; startOffsetSec: number } {
+  const barsSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / (bpmTo > 0 ? bpmTo : 120);
+  const handOverSec = Math.max(minOverlapSec, Math.min(barsSec, maxOverlapSec));
+  const crossfadeSec = Math.max(barsSec, handOverSec);
   return { crossfadeSec, handOverSec, startOffsetSec: crossfadeSec - handOverSec };
 }
 

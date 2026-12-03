@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  AUTO_CHECK_SEC,
+  AUTO_DJ_OFF_FADE_SEC,
   MAX_ACTIVE_PLAY_SEC,
   MAX_OVERLAP_SEC,
   MIN_OVERLAP_SEC,
@@ -10,6 +12,7 @@ import {
   equalPowerCurves,
   equalPowerGains,
   mashupGainCurves,
+  naturalEndDue,
   QUICK_OUT_CATEGORIES,
   quickOutCurves,
   overlapSecFor,
@@ -1111,5 +1114,17 @@ describe("how long two songs may overlap (the first song must be out soon after 
     const plan = forced("long-blend", 128, 20);
     expect(plan.windowSec).toBeCloseTo(20);
     expect(plan.handOver).toBe("equal-power");
+  });
+});
+
+describe("naturalEndDue", () => {
+  it("starts one check early, so a late check still leaves the whole window", () => {
+    expect(naturalEndDue(AUTO_DJ_OFF_FADE_SEC + AUTO_CHECK_SEC + 0.01, AUTO_DJ_OFF_FADE_SEC)).toBe(false);
+    expect(naturalEndDue(AUTO_DJ_OFF_FADE_SEC + AUTO_CHECK_SEC, AUTO_DJ_OFF_FADE_SEC)).toBe(true);
+  });
+
+  it("adds the extra lead of a song still being fetched", () => {
+    expect(naturalEndDue(6, 2, 4)).toBe(true);
+    expect(naturalEndDue(6, 2)).toBe(false);
   });
 });

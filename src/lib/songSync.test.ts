@@ -339,14 +339,14 @@ describe("the crossfade", () => {
 
 describe("songSyncHandOverTiming", () => {
   it("at a normal tempo the hand-over is the whole one-bar crossfade, starting at once", () => {
-    const t = songSyncHandOverTiming(120, 3);
+    const t = songSyncHandOverTiming(120, 3, 1.5);
     expect(t.crossfadeSec).toBeCloseTo(2);
     expect(t.handOverSec).toBeCloseTo(2);
     expect(t.startOffsetSec).toBeCloseTo(0);
   });
 
   it("at a slow tempo the first song plays on alone and the hand-over is capped, still ending where the crossfade ends", () => {
-    const t = songSyncHandOverTiming(60, 3); // a bar at 60 BPM is 4 s
+    const t = songSyncHandOverTiming(60, 3, 1.5); // a bar at 60 BPM is 4 s
     expect(t.crossfadeSec).toBeCloseTo(4);
     expect(t.handOverSec).toBe(3);
     expect(t.startOffsetSec).toBeCloseTo(1);
@@ -354,8 +354,15 @@ describe("songSyncHandOverTiming", () => {
   });
 
   it("falls back to 120 BPM when the tempo is missing", () => {
-    expect(songSyncHandOverTiming(0, 3).crossfadeSec).toBeCloseTo(2);
-    expect(songSyncHandOverTiming(NaN, 3).crossfadeSec).toBeCloseTo(2);
+    expect(songSyncHandOverTiming(0, 3, 1.5).crossfadeSec).toBeCloseTo(2);
+    expect(songSyncHandOverTiming(NaN, 3, 1.5).crossfadeSec).toBeCloseTo(2);
+  });
+
+  it("at a fast tempo the hand-over is no shorter than the minimum, running past the bar", () => {
+    const t = songSyncHandOverTiming(200, 3, 1.5); // a bar at 200 BPM is 1.2 s
+    expect(t.handOverSec).toBe(1.5);
+    expect(t.crossfadeSec).toBe(1.5);
+    expect(t.startOffsetSec).toBe(0);
   });
 });
 
