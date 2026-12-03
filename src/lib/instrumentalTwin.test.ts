@@ -20,7 +20,7 @@ describe("songKey: the same song under any edit", () => {
     expect(songKey("A Bar Song (Tipsy) (INSTRUMENTAL) [4K]")).toBe("a bar song tipsy");
     expect(songKey("A Bar Song (Tipsy) (INSTRUMENTAL) _4K_")).toBe(songKey("A Bar Song (Tipsy) (Quick Hit Clean)"));
     expect(songKey("Disturbia (Rob Rivera Acapella Intro)")).toBe("disturbia");
-    expect(songKey("Perro Negro (Los Dutis Remix) (Dirty Short Edit)")).toBe("perro negro");
+    expect(songKey("Perro Negro (Dirty Short Edit)")).toBe("perro negro");
     expect(songKey("03' Bonnie & Clyde (Dirty)")).toBe("03 bonnie clyde");
   });
 
@@ -29,7 +29,14 @@ describe("songKey: the same song under any edit", () => {
   });
 
   it("ignores the DJ-pool tags seen in the library and a file's copy number", () => {
-    for (const edit of ["(Acappella)", "(Dennis Blaze Refunk)", "(Muzik Junkies Party Starter)", "(Snip Hitz)", "(1)"]) expect(songKey(`Song ${edit}`), edit).toBe("song");
+    for (const edit of ["(Acappella)", "(Muzik Junkies Party Starter)", "(Snip Hitz)", "(1)"]) expect(songKey(`Song ${edit}`), edit).toBe("song");
+  });
+
+  it("keeps who remixed or reworked a song, so it only matches that version's own instrumental", () => {
+    expect(songKey("Perro Negro (Los Dutis Remix) (Dirty Short Edit)")).toBe("perro negro los dutis remix");
+    expect(songKey("Perro Negro (Los Dutis Remix Instrumental)")).toBe(songKey("Perro Negro (Los Dutis Remix) (Clean)"));
+    expect(songKey("Perro Negro (Los Dutis Remix)")).not.toBe(songKey("Perro Negro (Instrumental)"));
+    for (const version of ["(Dennis Blaze Refunk)", "(DJ Nasa ReWork)", "(Redrum)", "(Bootleg)"]) expect(songKey(`Song ${version}`), version).not.toBe("song");
   });
 
   it("keeps part numbers and reprises, which are different tunes, wherever they are written", () => {
@@ -62,6 +69,12 @@ describe("findInstrumentalTwin", () => {
     expect(findInstrumentalTwin(song, [track("Thumbs (Instrumental)", "Someone Else")])).toBeNull();
     expect(findInstrumentalTwin(song, [track("Thumbs Up (Instrumental)", "Sabrina Carpenter")])).toBeNull();
     expect(findInstrumentalTwin(song, [song])).toBeNull();
+  });
+
+  it("does not match songs by title alone when the artist is unknown", () => {
+    const untagged = track("Home", "Unknown Artist");
+    expect(findInstrumentalTwin(untagged, [track("Home (Instrumental)", "Unknown Artist")])).toBeNull();
+    expect(findInstrumentalTwin(track("Home", "Unknown"), [track("Home (Instrumental)", "Unknown")])).toBeNull();
   });
 
   it("is null for a song that is itself an instrumental", () => {
@@ -134,6 +147,12 @@ describe("planTwinBridge", () => {
     expect(planTwinBridge({ ...base, a: failed, b: side(next, 112) })).toBeNull();
   });
 
+  it("does not bridge on a tempo the app does not trust, the playing song's or the next one's", () => {
+    const unsure = (bpm: number) => ({ ...side(song, bpm), analysis: analysis(bpm, "8A", { bpmConfidence: 0.1 }) });
+    expect(planTwinBridge({ ...base, a: unsure(100), b: side(next, 112) })).toBeNull();
+    expect(planTwinBridge({ ...base, a: side(song, 100), b: { ...side(next, 112), analysis: analysis(112, "8A", { bpmConfidence: 0.1 }) } })).toBeNull(); // no gap to speak of
+  });
+
   it("does not bridge an instrumental, or into the twin itself", () => {
     expect(planTwinBridge({ ...base, a: side(twin, 100), b: side(next, 112) })).toBeNull();
     expect(planTwinBridge({ ...base, a: side(song, 100), b: side(twin, 112) })).toBeNull();
@@ -160,8 +179,9 @@ describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
     expect(reviewBridge({ ...bridge, morphStartSec: 55 }, "b", "c")).toEqual({ bridge: null, removeTwin: false });
   });
 
-  it("forgets the old hold point when it is back on A (Previous from the instrumental), so the hold is measured afresh", () => {
-    expect(reviewBridge({ ...bridge, morphStartSec: 55 }, "a", "t")).toEqual({ bridge, removeTwin: false });
+  it("ends when the switch is turned off before the twin plays, and lets a twin already playing finish", () => {
+    expect(reviewBridge(bridge, "a", "t", false)).toEqual({ bridge: null, removeTwin: true });
+    expect(reviewBridge(bridge, "t", "b", false)).toEqual({ bridge, removeTwin: false });
   });
 
   it("takes a new destination when something else is put next while the twin plays", () => {

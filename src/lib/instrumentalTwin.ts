@@ -3,7 +3,7 @@
 // tempo and key, so the first step is an easy blend, and the instrumental gives the next change room to happen without a vocal fighting it. Pure: this decides whether and with which
 // twin; the deck engine (components/DualDeckStage.tsx) plays it, behind INSTRUMENTAL_BRIDGE_ENABLED and the person's own switch.
 import { eligibleTracks } from "@/lib/curate/eligibility";
-import { BRIDGE_BARS, bridgeNeed, describeBridgeReason, isInstrumentalTrack, type BridgeReason, type BridgeSide } from "@/lib/instrumentalBridge";
+import { BRIDGE_BARS, bridgeNeed, describeBridgeReason, isInstrumentalTrack, trustedBpm, type BridgeReason, type BridgeSide } from "@/lib/instrumentalBridge";
 import { splitArtists } from "@/lib/searchResults";
 import { bestTempoRatio } from "@/lib/tempoRatio";
 import { meanEnergy } from "@/lib/track-sequencing";
@@ -17,12 +17,16 @@ export const TWIN_MIN_ROOM_SEC = 40;
 
 /** Words that mark a bracket as a tag about the edit or the file, not part of the song's name. */
 const EDIT_WORDS = /\b(clean|dirty|explicit|edit|remix|mix|rework|bootleg|instrumental|karaoke|version|radio|extended|club|vip|acapella|acap|intro|outro|quick hit|short|transition|clap|lyrics?|video|audio|official|hd|4k|bpm|blend|flip|redrum|refunk|acappella|party starter|snip hitz|hype|feat|ft|featuring)\b/;
+/** Words that mark a different backing track (a remix, a rework): its bracket keeps the remixer's name, so it only matches its own instrumental. */
+const VERSION_WORDS = /\b(remix|bootleg|rework|redrum|refunk|flip|blend)\b/;
+/** The tags taken out of such a bracket, leaving who remade it. */
+const PLAIN_TAGS = /\b(clean|dirty|explicit|edit|instrumental|karaoke|version|radio|extended|short|intro|outro|quick hit|transition|clap|acapella|acappella|acap|lyrics?|video|audio|official|hd|4k)\b/g;
 /** Markers that ARE part of a song's name, wherever they are written: two parts of a song are two different tunes. */
 const PART_MARKERS = /\b(?:part|pt|vol|volume|chapter|act)\b\.?\s*(?:\d+|[ivx]+\b)?|\b(?:reprise|interlude)\b/g;
 
 /**
  * What is left of a title once edit tags, "instrumental" and punctuation are taken off: the same song under any edit gives the same key. A bracket is dropped only when it carries a tag word
- * ("Quick Hit Dirty", "DJ Nasa ReWork", "Instrumental"); other brackets are part of the name ("A Bar Song (Tipsy)"), and a part number or "reprise" is kept even inside a tagged bracket.
+ * ("Quick Hit Dirty", "Instrumental"); other brackets are part of the name ("A Bar Song (Tipsy)"), a remix or rework keeps who made it, and a part number or "reprise" is kept even inside a tagged bracket.
  */
 export function songKey(title: string): string {
   return title
@@ -30,6 +34,7 @@ export function songKey(title: string): string {
     .replace(/\(([^()]*)\)|\[([^[\]]*)\]/g, (_, round?: string, square?: string) => {
       const inside = round ?? square ?? "";
       if (/^\s*\d+\s*$/.test(inside)) return " "; // a copy number such as a file's "(1)"
+      if (VERSION_WORDS.test(inside)) return ` ${inside.replace(PLAIN_TAGS, " ")} `;
       return EDIT_WORDS.test(inside) ? ` ${(inside.match(PART_MARKERS) ?? []).join(" ")} ` : ` ${inside} `;
     })
     .replace(/\s[-–—]\s*(instrumental|karaoke)\b.*$/g, " ")
@@ -50,7 +55,7 @@ export function findInstrumentalTwin(track: Track, library: readonly Track[], in
   if (isInstrumentalTrack(track)) return null;
   const key = songKey(track.title);
   const artist = primaryArtistKey(track.artist);
-  if (!key || !artist) return null;
+  if (!key || !artist || /^unknown( artist)?$/.test(artist)) return null; // an unknown artist is no match: two untagged songs of one name may be different songs
   const found: Track[] = [];
   for (const candidate of library) {
     if (candidate.id === track.id) continue;
@@ -80,8 +85,8 @@ export interface TwinBridgePlan {
 }
 
 /**
- * The bridge for A then B, or null: the pair has to be one the DJ struggles with (bridgeNeed), A has to have an instrumental twin that is A's own tempo (`twinBpmOf` gives
- * the twin's tempo, from its analysis or its stored value), and A needs TWIN_MIN_ROOM_SEC left to blend into it. The instrumental plays 4 bars, or 8 across a large gap.
+ * The bridge for A then B, or null: the pair has to be one the DJ struggles with (bridgeNeed), A has to have an instrumental twin that is A's own tempo (both tempos ones the app
+ * trusts; `twinBpmOf` gives the twin's, or null), and A needs TWIN_MIN_ROOM_SEC left to blend into it. The instrumental plays 4 bars, or 8 across a large gap.
  */
 export function planTwinBridge(args: {
   a: BridgeSide;
@@ -92,14 +97,15 @@ export function planTwinBridge(args: {
   instrumentalnessOf?: (track: Track) => number | null;
 }): TwinBridgePlan | null {
   const { a, b } = args;
-  if (a.analysis.fallback) return null; // A's analysis failed: its tempo is a stand-in the twin check must not trust
+  const tempoA = trustedBpm(a.analysis);
+  if (tempoA == null) return null; // A's tempo is a stand-in or a guess: the twin check must not rest on it
   if (isInstrumentalTrack(a.track)) return null; // an instrumental going on to the next song needs no bridge of its own
   if (args.remainingSec < TWIN_MIN_ROOM_SEC) return null;
   const need = bridgeNeed(a, b);
   if (!need.needed) return null;
   const twin = findInstrumentalTwin(a.track, args.library, args.instrumentalnessOf);
   if (!twin || twin.id === b.track.id) return null;
-  if (!twinTempoMatches(a.analysis.bpm, args.twinBpmOf(twin))) return null;
+  if (!twinTempoMatches(tempoA, args.twinBpmOf(twin))) return null;
   const holdBars = need.large ? BRIDGE_BARS.long : BRIDGE_BARS.short;
   return {
     twin,
@@ -134,13 +140,12 @@ export function bridgeHoldsQueue(bridge: TwinBridge | null, currentId: string): 
 }
 
 /**
- * What becomes of a bridge when the playing song or the next one has changed. While A plays with its twin next, it stands. While the twin plays it stands too, and a new next song becomes
- * its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the bridge's move of the twin has to be undone: not for the song that is playing, and not
- * once the twin has had its turn (a copy in the queue after that was put there by the person).
+ * What becomes of a bridge when the playing song, the next one or the switch has changed. While A plays with its twin next, it stands (unless the switch has been turned off). While the twin
+ * plays it stands too, and a new next song becomes its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the bridge's move of the twin has to be
+ * undone: not for the song that is playing, and not once the twin has had its turn (a copy in the queue after that was put there by the person).
  */
-export function reviewBridge(bridge: TwinBridge, currentId: string, nextId: string): { bridge: TwinBridge | null; removeTwin: boolean } {
-  // Back on A with the twin next (Previous from the instrumental): the bridge stands, and the hold is measured afresh when the twin comes in again.
-  if (currentId === bridge.aId && nextId === bridge.twinId) return { bridge: bridge.morphStartSec == null ? bridge : { ...bridge, morphStartSec: null }, removeTwin: false };
+export function reviewBridge(bridge: TwinBridge, currentId: string, nextId: string, switchedOn = true): { bridge: TwinBridge | null; removeTwin: boolean } {
+  if (switchedOn && currentId === bridge.aId && nextId === bridge.twinId) return { bridge, removeTwin: false };
   if (currentId === bridge.twinId && nextId !== bridge.twinId) return { bridge: nextId === bridge.bId ? bridge : { ...bridge, bId: nextId }, removeTwin: false };
   return { bridge: null, removeTwin: currentId !== bridge.twinId && bridge.morphStartSec == null };
 }

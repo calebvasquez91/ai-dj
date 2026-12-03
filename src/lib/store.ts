@@ -316,6 +316,9 @@ interface PlayerState {
   /** The instrumental bridge in progress, if any (lib/instrumentalTwin.ts). Kept here so that whatever reorders the queue can see it. */
   twinBridge: TwinBridge | null;
   setTwinBridge: (bridge: TwinBridge | null) => void;
+  /** The pair ("a>b") a bridge was last considered for, so each pair is judged once; forgotten when the queue is replaced. */
+  twinBridgeJudged: string | null;
+  setTwinBridgeJudged: (pair: string | null) => void;
   /** Undoes a bridge's move of its twin to the front: back behind the song it was queued after (the end of the queue if that song has left it), or out of the queue when the bridge brought it in. Does nothing once the twin has left the queue. */
   takeBackTwin: (trackId: string, wasAfter: string | null) => void;
   removeFromQueue: (trackId: string) => void;
@@ -508,6 +511,9 @@ async function fetchSimilarArtists(artist: string): Promise<string[]> {
   }
 }
 
+/** What a new queue starts with: no bridge, and no pair already judged for one. */
+const NO_BRIDGE = { twinBridge: null, twinBridgeJudged: null };
+
 async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Partial<PlayerState>) => void): Promise<void> {
   // Put the seed on first (without starting a second radio), then queue what goes with it.
   if (get().currentTrack?.id !== seed.id) {
@@ -524,7 +530,7 @@ async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Part
   const { tracks, enough } = nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
   set({
     queue: tracks,
-    twinBridge: null,
+    ...NO_BRIDGE,
     radioSession: { seedId: seed.id, playedIds: [], similarArtists },
     radioNotice: enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) },
     shuffleSession: null,
@@ -635,11 +641,13 @@ export const useStore = create<PlayerState>()(
       youtubeTokenExpiresAt: null,
       setYoutubeToken: (token, expiresAt) => set({ youtubeAccessToken: token, youtubeTokenExpiresAt: expiresAt }),
 
-      setQueue: (tracks) => set({ queue: tracks, twinBridge: null }),
+      setQueue: (tracks) => set({ queue: tracks, ...NO_BRIDGE }),
       enqueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
       insertNext: (track) => set((s) => ({ queue: [track, ...s.queue.filter((t) => t.id !== track.id)] })),
       twinBridge: null,
       setTwinBridge: (twinBridge) => set({ twinBridge }),
+      twinBridgeJudged: null,
+      setTwinBridgeJudged: (twinBridgeJudged) => set({ twinBridgeJudged }),
       takeBackTwin: (trackId, wasAfter) =>
         set((s) => {
           const twin = s.queue.find((t) => t.id === trackId);
@@ -661,7 +669,7 @@ export const useStore = create<PlayerState>()(
         set({
           currentTrack: tracks[startIndex] ?? null,
           queue: tracks.slice(startIndex + 1),
-          twinBridge: null,
+          ...NO_BRIDGE,
           history: nextHistory,
           isPlaying: true,
           currentTimeSec: 0,
@@ -1200,7 +1208,7 @@ export const useStore = create<PlayerState>()(
         if (queue.length === 0) {
           set({
             currentTrack: null,
-            twinBridge: null,
+            ...NO_BRIDGE,
             isPlaying: false,
             currentTimeSec: 0,
             history: nextHistory,
@@ -1217,23 +1225,25 @@ export const useStore = create<PlayerState>()(
           return;
         }
         const [nextTrack, ...rest] = queue;
+        // A bridge's instrumental has had its turn once it starts: the same shuffle does not draw it again.
+        const session = shuffleSession && get().twinBridge?.twinId === nextTrack.id ? { ...shuffleSession, unplayedIds: shuffleSession.unplayedIds.filter((id) => id !== nextTrack.id) } : shuffleSession;
 
         // Running low on a DJ-driven shuffle queue — extend it now, in the
         // same tick, so whatever reads queue[0] next never sees it empty.
         let extendedQueue = rest;
-        let nextSession = shuffleSession;
-        if (shuffleSession && rest.length <= SHUFFLE_EXTEND_THRESHOLD) {
+        let nextSession = session;
+        if (session && rest.length <= SHUFFLE_EXTEND_THRESHOLD) {
           const anchor = rest[rest.length - 1] ?? nextTrack;
           const protectIds = new Set([nextTrack.id, ...rest.map((t) => t.id)]);
           const { batch, unplayedIds } = extendShuffleQueue(
-            shuffleSession,
+            session,
             anchor,
             protectIds,
             trackAnalysis,
             trackLyricalFingerprints
           );
           extendedQueue = [...rest, ...batch];
-          nextSession = { ...shuffleSession, unplayedIds };
+          nextSession = { ...session, unplayedIds };
         }
 
         // A radio keeps at least ten songs queued: when it runs below, add the next best matches (never a repeat, spaced by artist).
@@ -1260,10 +1270,13 @@ export const useStore = create<PlayerState>()(
       },
 
       previous: () => {
-        const { history, currentTrack, queue } = get();
+        const { history, currentTrack, queue, twinBridge } = get();
         if (history.length === 0) return;
         const previousTrack = history[history.length - 1];
+        // Going back out of a bridge's instrumental: it has not had its turn after all, and its hold is measured afresh when it comes in again. (Done here, not in the deck loop, which can miss a quick second press.)
+        const leavingTwin = twinBridge != null && currentTrack?.id === twinBridge.twinId;
         set({
+          ...(leavingTwin ? { twinBridge: { ...twinBridge, morphStartSec: null } } : {}),
           history: history.slice(0, -1),
           currentTrack: previousTrack,
           queue: currentTrack ? [currentTrack, ...queue] : queue,

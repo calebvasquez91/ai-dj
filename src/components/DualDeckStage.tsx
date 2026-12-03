@@ -46,6 +46,7 @@ import {
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
 import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
+import { trustedBpm } from "@/lib/instrumentalBridge";
 import { bridgeEnergy, planTwinBridge, reviewBridge, twinHoldEndSec } from "@/lib/instrumentalTwin";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
@@ -651,8 +652,6 @@ export function DualDeckStage() {
   const songSyncRef = useRef<ActiveSongSync | null>(null);
   const songSyncStartingRef = useRef(false);
   const songSyncTriedRef = useRef<string | null>(null);
-  /** The pair a bridge was last considered for, so each pair is judged once. */
-  const twinBridgeTriedRef = useRef<string | null>(null);
   const songSyncPlanCacheRef = useRef<{ key: string; plan: SongSyncPlan | null } | null>(null);
   const ambientResumeAfterRef = useRef(0);
   // A local track ending into a YouTube track (or vice versa) has no shared
@@ -4392,31 +4391,32 @@ export function DualDeckStage() {
 
       // ---- Instrumental bridge (lib/instrumentalTwin.ts), when the person has it on ----
       // Song A hands over to its own instrumental, which holds a few bars and moves on to B. The twin is put at the front of the queue, so the ordinary A-to-twin and twin-to-B transitions do the moving.
-      // A skip or a re-order is reviewed here (reviewBridge): it either stands, takes a new destination, or ends and takes its twin back out of the queue.
+      // A skip, a re-order or the switch going off is reviewed here (reviewBridge): the bridge stands, takes a new destination, or ends and undoes its move of the twin.
+      useDjMoves.getState().load(); // the person's saved switches (a no-op once read), in case no settings panel has been opened this visit
+      const bridgeOn = INSTRUMENTAL_BRIDGE_ENABLED && useDjMoves.getState().settings.instrumentalBridge;
       if (state.twinBridge) {
-        const reviewed = reviewBridge(state.twinBridge, track.id, nextTrack.id);
+        const reviewed = reviewBridge(state.twinBridge, track.id, nextTrack.id, bridgeOn);
         if (reviewed.bridge !== state.twinBridge) {
           useStore.getState().setTwinBridge(reviewed.bridge);
-          if (reviewed.removeTwin && state.queue.some((t) => t.id === state.twinBridge!.twinId)) {
-            useStore.getState().takeBackTwin(state.twinBridge.twinId, state.twinBridge.twinWasAfter);
-            return; // the queue changed under this tick
-          }
-          return; // judged again on the next tick, with the bridge as it now is
+          if (!bridgeOn) useStore.getState().setTwinBridgeJudged(null); // switched back on, this pair is judged again
+          if (reviewed.removeTwin) useStore.getState().takeBackTwin(state.twinBridge.twinId, state.twinBridge.twinWasAfter);
+          return; // the bridge or the queue changed under this tick: judged again on the next
         }
       }
       const activeBridge = state.twinBridge;
       const bridgeTwinPlaying = activeBridge != null && track.id === activeBridge.twinId;
-      useDjMoves.getState().load(); // the person's saved switches (a no-op once read), in case no settings panel has been opened this visit
+      // A mashup would lay a song over its own instrumental (one tempo, one key: the very match it looks for): the hand-over into the twin stays an ordinary one.
+      const handingToTwin = activeBridge != null && nextTrack.id === activeBridge.twinId;
       // (the library has to be in: a pair judged before it arrived would find no twin, and each pair is judged only once)
-      if (INSTRUMENTAL_BRIDGE_ENABLED && useDjMoves.getState().settings.instrumentalBridge && !activeBridge && analysesReadyForSync && state.libraryLoaded && !state.forcedTransitionId) {
+      if (bridgeOn && !activeBridge && analysesReadyForSync && state.libraryLoaded && !state.forcedTransitionId) {
         const bridgePair = `${track.id}>${nextTrack.id}`;
-        if (twinBridgeTriedRef.current !== bridgePair) {
-          twinBridgeTriedRef.current = bridgePair; // judged once per pair
+        if (state.twinBridgeJudged !== bridgePair) {
+          useStore.getState().setTwinBridgeJudged(bridgePair); // judged once per pair
           const plan = planTwinBridge({
             a: { track, analysis: currentAnalysis, energy: bridgeEnergy(currentAnalysis), stemsReady: false },
             b: { track: nextTrack, analysis: getAnalysis(nextTrack.id), energy: bridgeEnergy(getAnalysis(nextTrack.id)), stemsReady: false },
             library: state.localLibrary,
-            twinBpmOf: (twin) => state.trackAnalysis[twin.id]?.bpm ?? (twin.source === "local" ? twin.bpm ?? null : null),
+            twinBpmOf: (twin) => trustedBpm(state.trackAnalysis[twin.id]),
             remainingSec: duration - currentTime,
           });
           if (plan) {
@@ -4487,6 +4487,7 @@ export function DualDeckStage() {
       // for the whole planned overlap to actually fit before the file ends.
       if (
         state.mashupEnabled &&
+        !handingToTwin &&
         analysesReadyForSync && // the plan is made once per pair and remembered, so not from the empty fallback of a song not yet read
         nextTrack.source === "local" &&
         !mashupRef.current &&
@@ -4521,6 +4522,7 @@ export function DualDeckStage() {
       if (
         VOCAL_MASHUP_ENABLED &&
         state.mashupEnabled &&
+        !handingToTwin &&
         nextTrack.source === "local" &&
         !tempoRampRef.current &&
         !tempoRampStartingRef.current

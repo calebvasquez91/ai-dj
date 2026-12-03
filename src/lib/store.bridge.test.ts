@@ -98,3 +98,39 @@ describe("a new queue ends a bridge", () => {
     expect(useStore.getState().twinBridge).toBeNull();
   });
 });
+
+describe("Previous out of the instrumental", () => {
+  it("forgets the hold point at once, so two quick presses still leave a bridge that knows its twin has not had its turn", () => {
+    useStore.setState({ currentTrack: twin, history: [b, a], queue: [c] });
+    useStore.getState().setTwinBridge({ ...bridge, morphStartSec: 55 });
+    useStore.getState().previous();
+    useStore.getState().previous();
+    expect(useStore.getState().currentTrack?.id).toBe("b");
+    expect(useStore.getState().twinBridge?.morphStartSec).toBeNull();
+  });
+
+  it("leaves the hold point alone when Previous leaves another song", () => {
+    useStore.setState({ currentTrack: b, history: [twin], queue: [c] });
+    useStore.getState().setTwinBridge({ ...bridge, morphStartSec: 55 });
+    useStore.getState().previous();
+    expect(useStore.getState().twinBridge?.morphStartSec).toBe(55);
+  });
+});
+
+describe("a pair is judged afresh with a new queue", () => {
+  it("forgets the judged pair when a list is played again", () => {
+    useStore.getState().setTwinBridgeJudged("a>b");
+    useStore.getState().playTrackList([a, b], 0);
+    expect(useStore.getState().twinBridgeJudged).toBeNull();
+  });
+});
+
+describe("a shuffle does not draw the bridge's instrumental again", () => {
+  it("takes it off the unplayed list when it starts", () => {
+    useStore.setState({ currentTrack: a, queue: [twin, b], shuffleSession: { pool: [a, b, c, twin], unplayedIds: ["twin", "c"] } });
+    useStore.getState().setTwinBridge(bridge);
+    useStore.getState().next();
+    expect(useStore.getState().shuffleSession?.unplayedIds).not.toContain("twin");
+    expect(useStore.getState().queue.map((t) => t.id)).not.toContain("twin");
+  });
+});

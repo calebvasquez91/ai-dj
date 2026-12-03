@@ -5,7 +5,7 @@
 // exists the planner says so and the normal transition is used. Pure.
 import { eligibleTracks } from "@/lib/curate/eligibility";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
-import { camelotCompatibility } from "@/lib/mix-engine";
+import { camelotCompatibility, MIN_TEMPO_CONFIDENCE_FOR_TRUST } from "@/lib/mix-engine";
 import { bestTempoRatio } from "@/lib/tempoRatio";
 import type { Track } from "@/types/music";
 
@@ -36,6 +36,11 @@ export interface BridgeSide {
   stemsReady: boolean;
 }
 
+/** A song's tempo when the app trusts it (a real analysis with enough confidence), else null: a failed or unsure reading is often just the neutral 120. */
+export function trustedBpm(analysis: Pick<TrackAnalysis, "bpm" | "bpmConfidence" | "fallback"> | null | undefined): number | null {
+  return analysis && !analysis.fallback && analysis.bpm > 0 && analysis.bpmConfidence >= MIN_TEMPO_CONFIDENCE_FOR_TRUST ? analysis.bpm : null;
+}
+
 /** `bpm` folded to the octave (1x, 2x or half) nearest `reference`, so 70 against 140 counts as the same tempo. */
 export function foldTempo(reference: number, bpm: number): number {
   return reference / bestTempoRatio(reference, bpm);
@@ -53,11 +58,10 @@ export interface BridgeNeed {
 /** Whether a pair needs a bridge: a large key or tempo gap, or a big energy jump. */
 export function bridgeNeed(a: BridgeSide, b: BridgeSide): BridgeNeed {
   const reasons: BridgeReason[] = [];
-  const bpmA = a.analysis.bpm;
-  const bpmB = b.analysis.bpm;
-  const confident = !a.analysis.fallback && !b.analysis.fallback && bpmA > 0 && bpmB > 0;
+  const bpmA = trustedBpm(a.analysis);
+  const bpmB = trustedBpm(b.analysis);
   let large = false;
-  if (confident) {
+  if (bpmA != null && bpmB != null) {
     const delta = Math.abs(bpmA - foldTempo(bpmA, bpmB));
     if (delta > BRIDGE_BPM_GAP) {
       reasons.push({ kind: "bpm-gap", bpmDelta: Math.round(delta) });
