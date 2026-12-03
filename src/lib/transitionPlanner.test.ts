@@ -184,9 +184,9 @@ describe("resolveTransition: the plan itself", () => {
     expect(describeGenrePlan(plan)).toBe("Hip-Hop to R&B: quick-cut with echo-out. Reason: tempo gap of 14 BPM.");
   });
 
-  it("notes that a long or medium blend overlaps for two bars at most, unless the person set a Crossfade length", () => {
-    expect(genreOverlapNote("long-blend", false)).toMatch(/two bars/);
-    expect(genreOverlapNote("medium-blend", false)).toMatch(/two bars/);
+  it("notes that a long or medium blend overlaps for one bar at most, unless the person set a Crossfade length", () => {
+    expect(genreOverlapNote("long-blend", false)).toMatch(/one bar/);
+    expect(genreOverlapNote("medium-blend", false)).toMatch(/one bar/);
     expect(genreOverlapNote("long-blend", true)).toBeNull(); // their setting means what it says
     for (const style of ["short-blend", "quick-cut", "echo-out", "fade", "bass-swap"]) expect(genreOverlapNote(style, false)).toBeNull();
   });

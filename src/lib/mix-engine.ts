@@ -16,7 +16,7 @@ export { snapToBeatGrid } from "@/lib/beat-grid";
 
 export const MIN_CROSSFADE_SEC = 3;
 export const MAX_CROSSFADE_SEC = 30;
-export const AUTO_DJ_OFF_FADE_SEC = 3;
+export const AUTO_DJ_OFF_FADE_SEC = 1.5;
 /** Auto-DJ never lets a track ride past this much active playback before forcing a transition into the next queued track, regardless of the file's real length. */
 export const MAX_ACTIVE_PLAY_SEC = 150;
 /**
@@ -74,14 +74,16 @@ export function equalPowerCurves(steps = 64): { outCurve: Float32Array; inCurve:
 }
 
 /** The most bars two songs may both be audible in an ordinary transition. */
-export const MAX_OVERLAP_BARS = 2;
-/** And the most seconds, whatever the tempo: at a slow tempo two bars is long. */
-export const MAX_OVERLAP_SEC = 6;
+export const MAX_OVERLAP_BARS = 1;
+/** And the most seconds, whatever the tempo: at a slow tempo a bar is long. */
+export const MAX_OVERLAP_SEC = 3;
+/** And the fewest: much under this a hand-over is heard as a cut. (MIN_CROSSFADE_SEC stays the shortest length a person can set.) */
+export const MIN_OVERLAP_SEC = 1.5;
 
-/** How many seconds two songs may both be audible in an ordinary transition at this tempo: MAX_OVERLAP_BARS bars, held between MIN_CROSSFADE_SEC and MAX_OVERLAP_SEC. */
+/** How many seconds two songs may both be audible in an ordinary transition at this tempo: MAX_OVERLAP_BARS bars, held between MIN_OVERLAP_SEC and MAX_OVERLAP_SEC. */
 export function overlapSecFor(bpm: number): number {
   const tempo = bpm > 0 ? bpm : 120;
-  return clamp((MAX_OVERLAP_BARS * 4 * 60) / tempo, MIN_CROSSFADE_SEC, MAX_OVERLAP_SEC);
+  return clamp((MAX_OVERLAP_BARS * 4 * 60) / tempo, MIN_OVERLAP_SEC, MAX_OVERLAP_SEC);
 }
 
 /**
@@ -108,10 +110,10 @@ export function quickOutCurves(steps = 64): { outCurve: Float32Array; inCurve: F
 }
 
 /**
- * The categories whose window is a plain two-song overlap, so the window itself is held to overlapSecFor (two bars, 3 to 6 s): the first song fades out and the second in over it, and the effect and the
+ * The categories whose window is a plain two-song overlap, so the window itself is held to overlapSecFor (one bar, 1.5 to 3 s): the first song fades out and the second in over it, and the effect and the
  * incoming entry are scheduled from that window, so both stay where they are meant to be (the second song is heard from its planned entry; an EQ or filter move happens while both songs play). The others
- * keep the window their technique defines: a riser, a drop swap, a tempo ramp or a reverse are long on purpose, a brake, a spin-up, a scratch or a cut are short already, and vocal layering needs its length
- * (the acapella is laid over the other song for the whole window, so a 4 s window would leave it nothing to do).
+ * keep the window their technique defines: a riser, a drop swap, a tempo ramp or a reverse are long on purpose, a brake, a spin-up, a scratch or a cut are short already, and vocal layering needs more than a bar
+ * (the acapella is laid over the other song for the whole window, so a 2 s window would leave it nothing to do).
  */
 export const QUICK_OUT_CATEGORIES: ReadonlySet<TransitionCategory> = new Set<TransitionCategory>(["blend", "eq-filter", "eq-kill", "reverb", "effects", "digital"]);
 
@@ -152,7 +154,7 @@ function windowBeatsForTransition(t: TransitionEntry, tempoSync: boolean, bpmDel
     case "spin-up":
       return 4;
     case "riser":
-      return 16;
+      return 8;
     case "blend":
       return tempoSync && bpmDelta < 0.03 ? 32 : 16;
     case "eq-filter":
@@ -162,10 +164,10 @@ function windowBeatsForTransition(t: TransitionEntry, tempoSync: boolean, bpmDel
     case "reverb":
       return 12;
     case "drop":
-      return 16;
+      return 8;
     case "tempo-ramp":
-      // Deliberately long — the whole point is a gradual, extended shift.
-      return 64;
+      // Long next to the others — the whole point is a gradual shift.
+      return 32;
     case "tag-sample":
       return 2;
     case "word-play":
@@ -180,13 +182,13 @@ function windowBeatsForTransition(t: TransitionEntry, tempoSync: boolean, bpmDel
       // stutter always fills its window regardless of tempo.
       return 8;
     case "vocal":
-      // Doubled vs. the 8-beat default — a layered vocal needs enough
-      // runway to actually register as a musical gesture, not a blip.
-      return 16;
+      // A layered vocal needs enough runway to actually register as a
+      // musical gesture, not a blip.
+      return 8;
     case "reverse":
       // A short, punchy rewind gesture — real reversed audio for the
-      // outgoing track's own last few bars, not a long, gradual effect.
-      return 8;
+      // outgoing track's own last bar, not a long, gradual effect.
+      return 4;
     case "loop":
       // Long enough for the real, indefinite loop to actually repeat a few
       // times (not just once) while the incoming track's intro plays.
@@ -207,20 +209,20 @@ const MIN_WINDOW_SEC_BY_CATEGORY: Record<TransitionCategory, number> = {
   scratch: 0.6,
   brake: 1.5,
   "spin-up": 1.5,
-  riser: 4,
-  blend: MIN_CROSSFADE_SEC,
-  "eq-filter": MIN_CROSSFADE_SEC,
-  "eq-kill": MIN_CROSSFADE_SEC,
-  reverb: MIN_CROSSFADE_SEC,
-  drop: MIN_CROSSFADE_SEC,
-  "tempo-ramp": 8,
+  riser: 2,
+  blend: MIN_OVERLAP_SEC,
+  "eq-filter": MIN_OVERLAP_SEC,
+  "eq-kill": MIN_OVERLAP_SEC,
+  reverb: MIN_OVERLAP_SEC,
+  drop: MIN_OVERLAP_SEC,
+  "tempo-ramp": 4,
   "tag-sample": 1.5,
   "word-play": 1.5,
-  effects: MIN_CROSSFADE_SEC,
-  digital: MIN_CROSSFADE_SEC,
-  vocal: MIN_CROSSFADE_SEC,
+  effects: MIN_OVERLAP_SEC,
+  digital: MIN_OVERLAP_SEC,
+  vocal: MIN_OVERLAP_SEC,
   "beat-repeat": 2,
-  reverse: 2,
+  reverse: 1,
   loop: 4,
 };
 
@@ -654,7 +656,7 @@ export interface TransitionPlan {
   category: TransitionCategory;
   windowSec: number;
   windowBeats: number;
-  /** How the two songs' volumes cross over the window: "quick-out" for a plain overlap held to two bars (quickOutCurves), "equal-power" for everything else (equalPowerCurves, or the technique's own curves). */
+  /** How the two songs' volumes cross over the window: "quick-out" for a plain overlap held to a bar (quickOutCurves), "equal-power" for everything else (equalPowerCurves, or the technique's own curves). */
   handOver: "equal-power" | "quick-out";
   incomingEntryOffsetSec: number;
   tempoSync: boolean;
@@ -670,7 +672,7 @@ export interface PlanTransitionArgs {
   next: { track: Track; analysis: TrackAnalysis };
   genreHint?: string | null;
   overrideSec?: number | null;
-  /** True when `overrideSec` was chosen by the planner (the genre plan's fade or cut), not set by the person: the two-bar overlap cap then still applies, to the length given. A person's own Crossfade setting is never cut. */
+  /** True when `overrideSec` was chosen by the planner (the genre plan's fade or cut), not set by the person: the one-bar overlap cap then still applies, to the length given. A person's own Crossfade setting is never cut. */
   overrideIsPlanned?: boolean;
   /** The outgoing track's current playback position, if known — enables phase-locking the incoming track's entry point to the outgoing track's current beat position (not just its own beat grid), so the downbeats actually land together instead of just matching tempo. */
   currentElapsedSec?: number | null;
@@ -942,7 +944,7 @@ export function planTransition({
   const windowBeats = windowBeatsForTransition(transition, tempoSync, bpmDelta);
   const effectiveBpm = current.analysis.bpm > 0 ? current.analysis.bpm : 120;
   const minWindowSec = MIN_WINDOW_SEC_BY_CATEGORY[transition.category];
-  // A plain overlap is held to two bars (overlapSecFor), unless the person chose the crossfade length: their setting means what it says. A length the genre planner chose is still held to it.
+  // A plain overlap is held to one bar (overlapSecFor), unless the person chose the crossfade length: their setting means what it says. A length the genre planner chose is still held to it.
   const personsOwnSec = overrideSec != null && !overrideIsPlanned;
   // A transition the person pinned by name (Long Blend) keeps the length it is named for.
   const quickOut = !personsOwnSec && !wasForced && QUICK_OUT_CATEGORIES.has(transition.category);

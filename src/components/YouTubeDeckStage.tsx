@@ -82,8 +82,8 @@ function loadIframeApi(): Promise<YTNamespace> {
 }
 
 /** How long a YouTube -> YouTube crossfade (or a fade-out into/out of a different-source track) takes. No beat-grid data exists for YouTube tracks, so unlike DualDeckStage this is always a fixed window, not sized from BPM. */
-const YT_CROSSFADE_SEC = 6;
-/** Shorter fixed window for the manual "Mix Now" button. */
+const YT_CROSSFADE_SEC = 3;
+/** Fixed window for the manual "Mix Now" button. Not cut further: the incoming video is only asked to load when the fade starts. */
 const YT_MIX_NOW_SEC = 3;
 const TICK_MS = 100;
 /** Never seek an incoming track's drop-entry point so late that less than this much of it is left to actually play. */

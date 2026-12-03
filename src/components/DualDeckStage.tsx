@@ -259,7 +259,7 @@ const AMBIENT_RESUME_SETTLE_MS = 1500;
  * A Song Sync morph in progress. The playing track's own <audio> element is swapped, on one of its bar lines, for a
  * SoundTouchJS voice (real tempo/pitch control, unlike playbackRate), whose tempo and pitch are walked, bar by bar,
  * onto the incoming track's. The incoming track pre-rolls silently on the idle deck and is nudged into phase; then a
- * two-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
+ * one-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
  */
 interface ActiveSongSync {
   fromDeckId: DeckId;
@@ -2124,7 +2124,7 @@ export function DualDeckStage() {
             : plan.effect === "stutter-gate" || plan.effect === "scratch-chirp"
               ? stutterGateCurves()
               : plan.handOver === "quick-out"
-                ? quickOutCurves() // a plain overlap, held to two bars by the plan: the first song goes out before the second is full
+                ? quickOutCurves() // a plain overlap, held to a bar by the plan: the first song goes out before the second is full
                 : equalPowerCurves();
       fromNodes.gain.gain.cancelScheduledValues(now);
       toNodes.gain.gain.cancelScheduledValues(now);
@@ -2820,7 +2820,7 @@ export function DualDeckStage() {
      * DJ confirms or overrides the plan while the playing track's buffer decodes; then, on the playing track's next
      * bar line, its <audio> element is swapped for a SoundTouchJS voice whose tempo and pitch are walked, bar by bar,
      * onto the incoming track's (songSyncTick), the incoming track is pre-rolled silently and nudged into phase, and a
-     * plain two-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
+     * plain one-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
      * when there was no morph to do (no plan, stale, nothing decoded, no room): the caller then uses the ordinary
      * transition.
      */
@@ -3064,7 +3064,7 @@ export function DualDeckStage() {
     }
 
     /**
-     * Schedules the two-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. At a slow tempo two bars
+     * Schedules the one-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. At a slow tempo a bar
      * is longer than MAX_OVERLAP_SEC, so the hand-over starts late (the first song plays on alone) and still ends where the crossfade ends.
      */
     function scheduleSongSyncCrossfade(s: ActiveSongSync, nowMs: number) {

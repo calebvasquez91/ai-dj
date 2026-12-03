@@ -1,6 +1,6 @@
 /**
  * Matched-mashup decision logic: given a confidently-analyzed, harmonically
- * compatible, tempo-close track pair, plans an extended (16-32 bar) overlap
+ * compatible, tempo-close track pair, plans an extended (8-16 bar) overlap
  * where the incoming track plays tempo/key-matched over the outgoing one —
  * a distinct "special moment" the auto-DJ can opportunistically reach for,
  * not just another quick-transition entry. Pure decision logic, no audio —
@@ -29,8 +29,8 @@ import type { Track } from "@/types/music";
  */
 export const MASHUP_MAX_TEMPO_DELTA = 0.2;
 
-export const MASHUP_MIN_BARS = 16;
-export const MASHUP_MAX_BARS = 32;
+export const MASHUP_MIN_BARS = 8;
+export const MASHUP_MAX_BARS = 16;
 
 /** Minimum real time between mashups so it stays an occasional highlight, not the default transition style. */
 export const MASHUP_COOLDOWN_SEC = 240;
