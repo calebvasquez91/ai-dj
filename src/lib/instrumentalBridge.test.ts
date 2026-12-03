@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  trustedBpm,
   BRIDGE_BARS,
   bridgeNeed,
   chooseInstrumental,
@@ -128,5 +129,14 @@ describe("planInstrumentalBridge", () => {
   it("falls back to the normal transition (null) when no bridge is needed or no instrumental suits", () => {
     expect(planInstrumentalBridge({ a: side(124, "8A"), b: side(126, "9A"), library: [inst], analysisOf })).toBeNull();
     expect(planInstrumentalBridge({ a: A, b: B, library: [A.track, B.track], analysisOf })).toBeNull();
+  });
+});
+
+describe("trustedBpm", () => {
+  it("is the tempo of a real, confident reading only", () => {
+    expect(trustedBpm({ bpm: 124, bpmConfidence: 0.9, fallback: false })).toBe(124);
+    expect(trustedBpm({ bpm: 120, bpmConfidence: 0.1, fallback: false })).toBeNull();
+    expect(trustedBpm({ bpm: 120, bpmConfidence: 0.9, fallback: true })).toBeNull();
+    expect(trustedBpm(undefined)).toBeNull();
   });
 });

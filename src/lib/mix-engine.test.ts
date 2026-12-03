@@ -17,6 +17,7 @@ import {
   quickOutGains,
   spinUpGainCurves,
   stutterGateCurves,
+  TEMPO_RAMP_TRANSITION_IDS,
 } from "./mix-engine";
 import { transitions } from "@/data/transitions";
 import type { TrackAnalysis } from "./audio-analysis";
@@ -413,6 +414,18 @@ describe("planTransition — Tempo Ramp", () => {
     expect(plan.category).toBe("tempo-ramp");
     expect(plan.tempoSync).toBe(false);
     expect(plan.tempoRatioStart).not.toBe(1);
+  });
+
+  it("is not picked, and no tempo ratio is bent for it, by a start that excludes it for want of time to glide", () => {
+    const plan = planTransition({
+      current: { track: makeTrack("a", 240), analysis: makeAnalysis({ bpm: 128 }) },
+      next: { track: makeTrack("b", 240), analysis: makeAnalysis({ bpm: 150 }) },
+      genreHint: "dnb",
+      excludeTransitionIds: ["reverse-tail", ...TEMPO_RAMP_TRANSITION_IDS],
+    });
+    expect(TEMPO_RAMP_TRANSITION_IDS).toContain("tempo-ramp-blend");
+    expect(plan.category).not.toBe("tempo-ramp");
+    expect(plan.tempoRatioStart).toBe(1);
   });
 });
 

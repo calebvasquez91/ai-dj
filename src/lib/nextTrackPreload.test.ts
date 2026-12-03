@@ -38,6 +38,12 @@ describe("when the next song is loaded into the idle deck", () => {
   it("a short song (under the lead time) preloads as soon as it has settled", () => {
     expect(shouldPreloadNext(40, PRELOAD_MIN_ELAPSED_SEC)).toBe(true);
   });
+
+  it("a song that hands over early (a bridge's instrumental) preloads as soon as it has settled, however much of it is left", () => {
+    expect(shouldPreloadNext(PRELOAD_LEAD_SEC + 100, PRELOAD_MIN_ELAPSED_SEC, true)).toBe(true);
+    expect(shouldPreloadNext(PRELOAD_LEAD_SEC + 100, PRELOAD_MIN_ELAPSED_SEC - 0.1, true)).toBe(false);
+    expect(shouldPreloadNext(NaN, 50, true)).toBe(false);
+  });
 });
 
 const incoming = (over: Partial<IncomingState> = {}): IncomingState => ({

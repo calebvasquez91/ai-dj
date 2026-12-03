@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { bridgeHoldsQueue, type TwinBridge } from "@/lib/instrumentalTwin";
 import type { DeckId, FxSound, Playlist, Track } from "@/types/music";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { DjSetMode } from "@/lib/mix-engine";
@@ -310,6 +311,16 @@ interface PlayerState {
 
   setQueue: (tracks: Track[]) => void;
   enqueue: (track: Track) => void;
+  /** Puts a track at the front of the queue, to play right after the current one (an instrumental bridge puts a song's own instrumental there). A copy already queued is moved there; any further copies stay where they are. */
+  insertNext: (track: Track) => void;
+  /** The instrumental bridge in progress, if any (lib/instrumentalTwin.ts). Kept here so that whatever reorders the queue can see it. */
+  twinBridge: TwinBridge | null;
+  setTwinBridge: (bridge: TwinBridge | null) => void;
+  /** The pair ("a>b") a bridge was last considered for, so each pair is judged once; forgotten when the queue is replaced. */
+  twinBridgeJudged: string | null;
+  setTwinBridgeJudged: (pair: string | null) => void;
+  /** Undoes a bridge's move of its twin to the front: back behind the song it was queued after (the end of the queue if that song has left it), or out of the queue when the bridge brought it in. Only the first copy is the bridge's; one the person added after it stays. Does nothing once the twin has left the queue. */
+  takeBackTwin: (trackId: string, wasAfter: string | null) => void;
   removeFromQueue: (trackId: string) => void;
   /** `sourcePlaylistTheme` is the playlist's `theme` field when playback was started from a themed playlist (e.g. "spooky"), omitted/null for any other playback — sets activePlaylistTheme so Halloween theming/audio knows to engage. `sourcePlaylistId` is the playlist being played, so a track added to it meanwhile can join the queue (see addTrackToPlaylist). */
   playTrackList: (tracks: Track[], startIndex: number, sourcePlaylistTheme?: string | null, sourcePlaylistId?: string | null) => void;
@@ -500,6 +511,15 @@ async function fetchSimilarArtists(artist: string): Promise<string[]> {
   }
 }
 
+/** `queue` without its first copy of the track, if it holds one. */
+function withoutFirst(queue: Track[], trackId: string): Track[] {
+  const at = queue.findIndex((t) => t.id === trackId);
+  return at < 0 ? queue : [...queue.slice(0, at), ...queue.slice(at + 1)];
+}
+
+/** What a new queue starts with: no bridge, and no pair already judged for one. */
+const NO_BRIDGE = { twinBridge: null, twinBridgeJudged: null };
+
 async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Partial<PlayerState>) => void): Promise<void> {
   // Put the seed on first (without starting a second radio), then queue what goes with it.
   if (get().currentTrack?.id !== seed.id) {
@@ -516,6 +536,7 @@ async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Part
   const { tracks, enough } = nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
   set({
     queue: tracks,
+    ...NO_BRIDGE,
     radioSession: { seedId: seed.id, playedIds: [], similarArtists },
     radioNotice: enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) },
     shuffleSession: null,
@@ -626,8 +647,23 @@ export const useStore = create<PlayerState>()(
       youtubeTokenExpiresAt: null,
       setYoutubeToken: (token, expiresAt) => set({ youtubeAccessToken: token, youtubeTokenExpiresAt: expiresAt }),
 
-      setQueue: (tracks) => set({ queue: tracks }),
+      setQueue: (tracks) => set({ queue: tracks, ...NO_BRIDGE }),
       enqueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
+      insertNext: (track) => set((s) => ({ queue: [track, ...withoutFirst(s.queue, track.id)] })),
+      twinBridge: null,
+      setTwinBridge: (twinBridge) => set({ twinBridge }),
+      twinBridgeJudged: null,
+      setTwinBridgeJudged: (twinBridgeJudged) => set({ twinBridgeJudged }),
+      takeBackTwin: (trackId, wasAfter) =>
+        set((s) => {
+          const twin = s.queue.find((t) => t.id === trackId); // the first copy: the bridge put it in front of any the person added
+          if (!twin) return {};
+          const rest = withoutFirst(s.queue, trackId);
+          if (wasAfter == null) return { queue: rest };
+          const behind = rest.findIndex((t) => t.id === wasAfter);
+          const at = behind < 0 ? rest.length : behind + 1;
+          return { queue: [...rest.slice(0, at), twin, ...rest.slice(at)] };
+        }),
       removeFromQueue: (trackId) =>
         set((s) => ({ queue: s.queue.filter((t) => t.id !== trackId) })),
 
@@ -639,6 +675,7 @@ export const useStore = create<PlayerState>()(
         set({
           currentTrack: tracks[startIndex] ?? null,
           queue: tracks.slice(startIndex + 1),
+          ...NO_BRIDGE,
           history: nextHistory,
           isPlaying: true,
           currentTimeSec: 0,
@@ -708,6 +745,8 @@ export const useStore = create<PlayerState>()(
           djVarietyBias,
         } = get();
         if (!currentTrack || !shuffleSession || queue.length === 0) return;
+        // An instrumental bridge owns the front of the queue while its songs play: a pick would push the twin (or the song after it) out of place.
+        if (bridgeHoldsQueue(get().twinBridge, currentTrack.id)) return;
 
         const toCandidate = (t: Track): AiNextTrackCandidate => {
           const analysis = trackAnalysis[t.id];
@@ -789,7 +828,8 @@ export const useStore = create<PlayerState>()(
         // computed for. Same "trackIdAtStart" guard DualDeckStage.tsx uses
         // for its own async continuations.
         const state = get();
-        if (state.currentTrack?.id !== trackIdAtStart || !state.shuffleSession) {
+        // (the bridge may have been set up while this request was in flight)
+        if (state.currentTrack?.id !== trackIdAtStart || !state.shuffleSession || bridgeHoldsQueue(state.twinBridge, trackIdAtStart)) {
           set({ aiNextPickLoading: false });
           return;
         }
@@ -1174,6 +1214,7 @@ export const useStore = create<PlayerState>()(
         if (queue.length === 0) {
           set({
             currentTrack: null,
+            ...NO_BRIDGE,
             isPlaying: false,
             currentTimeSec: 0,
             history: nextHistory,
@@ -1190,23 +1231,29 @@ export const useStore = create<PlayerState>()(
           return;
         }
         const [nextTrack, ...rest] = queue;
+        // A bridge is over as the queue moves off its instrumental. Ended here, not by the deck loop, which can miss a quick skip and has nothing to review after the last song: a copy of the instrumental still queued then is the person's own.
+        const bridge = get().twinBridge;
+        const leavingTwin = bridge != null && currentTrack?.id === bridge.twinId;
+        // The instrumental has had its turn once it starts: the same shuffle does not draw it again.
+        const startingTwin = bridge != null && bridge.twinId === nextTrack.id;
+        const session = shuffleSession && startingTwin ? { ...shuffleSession, unplayedIds: shuffleSession.unplayedIds.filter((id) => id !== nextTrack.id) } : shuffleSession;
 
         // Running low on a DJ-driven shuffle queue — extend it now, in the
         // same tick, so whatever reads queue[0] next never sees it empty.
         let extendedQueue = rest;
-        let nextSession = shuffleSession;
-        if (shuffleSession && rest.length <= SHUFFLE_EXTEND_THRESHOLD) {
+        let nextSession = session;
+        if (session && rest.length <= SHUFFLE_EXTEND_THRESHOLD) {
           const anchor = rest[rest.length - 1] ?? nextTrack;
           const protectIds = new Set([nextTrack.id, ...rest.map((t) => t.id)]);
           const { batch, unplayedIds } = extendShuffleQueue(
-            shuffleSession,
+            session,
             anchor,
             protectIds,
             trackAnalysis,
             trackLyricalFingerprints
           );
           extendedQueue = [...rest, ...batch];
-          nextSession = { ...shuffleSession, unplayedIds };
+          nextSession = { ...session, unplayedIds };
         }
 
         // A radio keeps at least ten songs queued: when it runs below, add the next best matches (never a repeat, spaced by artist).
@@ -1228,15 +1275,19 @@ export const useStore = create<PlayerState>()(
           history: nextHistory,
           currentTimeSec: 0,
           shuffleSession: nextSession,
+          ...(leavingTwin ? { twinBridge: null } : {}),
           ...(nextRadio !== get().radioSession ? { radioSession: nextRadio } : {}),
         });
       },
 
       previous: () => {
-        const { history, currentTrack, queue } = get();
+        const { history, currentTrack, queue, twinBridge } = get();
         if (history.length === 0) return;
         const previousTrack = history[history.length - 1];
+        // Going back out of a bridge's instrumental: it has not had its turn after all, and its hold is measured afresh when it comes in again. (Done here, not in the deck loop, which can miss a quick second press.)
+        const leavingTwin = twinBridge != null && currentTrack?.id === twinBridge.twinId;
         set({
+          ...(leavingTwin ? { twinBridge: { ...twinBridge, morphStartSec: null } } : {}),
           history: history.slice(0, -1),
           currentTrack: previousTrack,
           queue: currentTrack ? [currentTrack, ...queue] : queue,

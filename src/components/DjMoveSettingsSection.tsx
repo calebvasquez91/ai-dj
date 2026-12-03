@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { StutterNoteSelect } from "@/components/StutterNoteSelect";
 import { useDjMoves } from "@/lib/djMovesStore";
-import { DJ_EQ_ENABLED, SCRATCH_ENABLED, SEED_RADIO_ENABLED, STUTTER_ENABLED } from "@/lib/featureFlags";
+import { DJ_EQ_ENABLED, INSTRUMENTAL_BRIDGE_ENABLED, SCRATCH_ENABLED, SEED_RADIO_ENABLED, STUTTER_ENABLED } from "@/lib/featureFlags";
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -25,14 +25,14 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
 
 /**
  * Settings for the DJ moves: a switch for each that is available (its feature flag is on), a frequency slider for stutter and scratch, the
- * scratch volume, and seed radio's automatic start. Every switch starts off. Renders nothing while all four flags are off. Manual EQ on the DJ board is unaffected by any of this.
+ * scratch volume, and seed radio's automatic start. Every switch starts off. Renders nothing while all of those flags are off. Manual EQ on the DJ board is unaffected by any of this.
  */
 export function DjMoveSettingsSection() {
   const settings = useDjMoves((s) => s.settings);
   const update = useDjMoves((s) => s.update);
   const load = useDjMoves((s) => s.load);
   useEffect(load, [load]);
-  if (!DJ_EQ_ENABLED && !STUTTER_ENABLED && !SCRATCH_ENABLED && !SEED_RADIO_ENABLED) return null;
+  if (!DJ_EQ_ENABLED && !STUTTER_ENABLED && !SCRATCH_ENABLED && !SEED_RADIO_ENABLED && !INSTRUMENTAL_BRIDGE_ENABLED) return null;
   return (
     <section className="flex flex-col gap-2" aria-labelledby="dj-moves-heading">
       <h2 id="dj-moves-heading" className="text-sm font-semibold text-muted">
@@ -46,6 +46,9 @@ export function DjMoveSettingsSection() {
           <Slider label="Stutter frequency" value={settings.stutterFrequency} onChange={(stutterFrequency) => update({ stutterFrequency })} />
           <StutterNoteSelect />
         </>
+      )}
+      {INSTRUMENTAL_BRIDGE_ENABLED && (
+        <Toggle label="Instrumental bridge: when two songs are hard to mix, play the first song's own instrumental for a few bars in between" checked={settings.instrumentalBridge} onChange={(instrumentalBridge) => update({ instrumentalBridge })} />
       )}
       {SCRATCH_ENABLED && (
         <>

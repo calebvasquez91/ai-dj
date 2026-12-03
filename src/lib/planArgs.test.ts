@@ -134,6 +134,17 @@ describe("with transition FX off (Song Sync Mode)", () => {
   });
 });
 
+describe("leaving a bridge's instrumental", () => {
+  it("leaves the Tempo Ramp out for the instrumental's exit only", () => {
+    const state = { ...base, forcedTransitionId: null, rerolledTransitionIds: [] };
+    const side = (id: string) => ({ track: { id, title: id, artist: id, durationSec: 240, addedAt: 0, source: "local" as const, sourceUrl: id }, analysis: { bpm: 128, bpmConfidence: 0.8, beatGridOffsetSec: 0, energyOnsetSec: 0, key: null, keyConfidence: 0, camelotKey: null, breakdownAtSec: null, dropAtSec: null, buildDropPairs: [], waveformPeaks: [], fallback: false } });
+    const ids = (current: string) => planArgsFromState({ ...state, twinBridge: { twinId: "twin" } }, {}, side(current), side("b")).excludeTransitionIds ?? [];
+    expect(ids("twin")).toContain("tempo-ramp-blend");
+    expect(ids("a")).not.toContain("tempo-ramp-blend");
+    expect(planArgsFromState(state, {}, side("twin"), side("b")).excludeTransitionIds).not.toContain("tempo-ramp-blend");
+  });
+});
+
 describe("planTransition has one entry point", () => {
   // Every planner (deck preview, sync readout, AI FX briefing, DualDeckStage) must build its arguments with
   // planArgsFromState; a hand-assembled planTransition({...}) is how they drifted apart before.

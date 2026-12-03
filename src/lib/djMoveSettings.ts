@@ -18,6 +18,8 @@ export interface DjMoveSettings {
   /** Which note a stutter repeats; "auto" leaves it to the DJ mode and the song's genre. Applies to the automatic stutters and to the "Stutter now" button. */
   stutterNote: StutterNoteSetting;
   scratch: boolean;
+  /** Instrumental bridges (lib/instrumentalTwin.ts): when the DJ struggles with a pair, the song hands over to its own instrumental for a few bars before the next song. */
+  instrumentalBridge: boolean;
   /** 0-1: how loud scratches are. */
   scratchVolume: number;
   /** 0 (rarely) to 1 (as often as the rules allow). */
@@ -32,6 +34,7 @@ export const DJ_MOVE_DEFAULTS: DjMoveSettings = {
   stutterFrequency: 0.5,
   stutterNote: "auto",
   scratch: false,
+  instrumentalBridge: false,
   scratchVolume: 0.7,
   scratchFrequency: 0.5,
 };
@@ -53,6 +56,7 @@ export function parseDjMoveSettings(raw: string | null | undefined): DjMoveSetti
       stutterFrequency: clamp01(v.stutterFrequency, DJ_MOVE_DEFAULTS.stutterFrequency),
       stutterNote: STUTTER_NOTE_SETTINGS.includes(v.stutterNote as StutterNoteSetting) ? (v.stutterNote as StutterNoteSetting) : DJ_MOVE_DEFAULTS.stutterNote,
       scratch: bool(v.scratch, DJ_MOVE_DEFAULTS.scratch),
+      instrumentalBridge: bool(v.instrumentalBridge, DJ_MOVE_DEFAULTS.instrumentalBridge),
       scratchVolume: clamp01(v.scratchVolume, DJ_MOVE_DEFAULTS.scratchVolume),
       scratchFrequency: clamp01(v.scratchFrequency, DJ_MOVE_DEFAULTS.scratchFrequency),
     };
