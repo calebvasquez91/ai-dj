@@ -444,6 +444,7 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
   const aiNextPickTrackId = useStore((s) => s.aiNextPickTrackId);
   const aiNextPickTransitionNote = useStore((s) => s.aiNextPickTransitionNote);
   const songSyncAuto = useStore((s) => s.songSyncAuto);
+  const twinBridge = useStore((s) => s.twinBridge);
 
   const nextTrack = queue[0] ?? null;
   const currentAnalysis = currentTrack ? trackAnalysis[currentTrack.id] : undefined;
@@ -475,6 +476,7 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
           djVarietyBias,
           quantizeEnabled,
           recentTransitionIds,
+          twinBridge,
         },
         categoryWeights,
         { track: currentTrack, analysis: currentAnalysis ?? fallbackAnalysis() },
@@ -498,6 +500,7 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
     quantizeEnabled,
     stemAvailability,
     recentTransitionIds,
+    twinBridge,
   ]);
 
   // The sync engine's read of this mix (lib/syncEngine.ts) — only worth showing when both tracks have real analysis.

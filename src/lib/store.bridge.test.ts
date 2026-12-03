@@ -94,6 +94,31 @@ describe("takeBackTwin: undoing the bridge's move of the twin", () => {
   });
 });
 
+describe("moving on from the instrumental", () => {
+  it("keeps the bridge while the instrumental starts", () => {
+    useStore.getState().setTwinBridge(bridge);
+    useStore.getState().next();
+    expect(useStore.getState().twinBridge).toEqual(bridge);
+  });
+
+  it("ends it as the queue moves off the instrumental, however quickly, even with its hold never timed", () => {
+    useStore.setState({ queue: [twin, b, twin], shuffleSession: null });
+    useStore.getState().setTwinBridge(bridge);
+    useStore.getState().next();
+    useStore.getState().next();
+    expect(useStore.getState().currentTrack?.id).toBe("b");
+    expect(useStore.getState().twinBridge).toBeNull();
+    expect(useStore.getState().queue.map((t) => t.id)).toEqual(["twin"]); // the person's own copy
+  });
+
+  it("keeps it when the queue moves on past another song", () => {
+    useStore.setState({ queue: [b, twin] });
+    useStore.getState().setTwinBridge(bridge);
+    useStore.getState().next();
+    expect(useStore.getState().twinBridge).toEqual(bridge);
+  });
+});
+
 describe("a new queue ends a bridge", () => {
   it("playing a list, or setting the queue, leaves no bridge behind", () => {
     useStore.getState().setTwinBridge(bridge);

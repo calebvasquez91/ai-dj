@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bridgeEnergy, bridgeHoldsQueue, findInstrumentalTwin, planTwinBridge, primaryArtistKey, reviewBridge, songKey, twinHoldEndSec, twinTempoMatches, TWIN_END_ROOM_SEC, TWIN_MIN_ROOM_SEC, type TwinBridge } from "./instrumentalTwin";
+import { bridgeEnergy, bridgeHoldsQueue, findInstrumentalTwin, planTwinBridge, primaryArtistKey, reviewBridge, songKey, twinHoldEndSec, twinReadout, twinTempoMatches, TWIN_END_ROOM_SEC, TWIN_MIN_ROOM_SEC, type TwinBridge } from "./instrumentalTwin";
 import type { BridgeSide } from "./instrumentalBridge";
 import type { TrackAnalysis } from "./audio-analysis";
 import type { Track } from "@/types/music";
@@ -37,6 +37,13 @@ describe("songKey: the same song under any edit", () => {
     expect(songKey("Perro Negro (Los Dutis Remix Instrumental)")).toBe(songKey("Perro Negro (Los Dutis Remix) (Clean)"));
     expect(songKey("Perro Negro (Los Dutis Remix)")).not.toBe(songKey("Perro Negro (Instrumental)"));
     for (const version of ["(Dennis Blaze Refunk)", "(DJ Nasa ReWork)", "(Redrum)", "(Bootleg)"]) expect(songKey(`Song ${version}`), version).not.toBe("song");
+  });
+
+  it("counts a VIP version or a named mix as someone's version, but not a plain cut of a mix", () => {
+    for (const version of ["(VIP)", "(VIP Mix)", "(DJ Nasa VIP Edit)", "(Jersey Club Mix)", "(Kue's French Touch Mix)"]) expect(songKey(`Song ${version}`), version).not.toBe("song");
+    for (const cut of ["(Original Mix)", "(Extended Mix)", "(Extended Club Mix)", "(12 Inch Club Mix)", "(Classic 12 Inch Mix)", "(Radio Mix)", "(Final Mix)", "(Clean Mix)"]) expect(songKey(`Song ${cut}`), cut).toBe("song");
+    expect(songKey("Song (Jam & Lewis Feel My Bass Mix) (Clean Radio Edit)")).toBe(songKey("Song (Jam & Lewis Feel My Bass Mix) (Instrumental)"));
+    expect(songKey("Song (Jersey Club Mix) (Dirty Extended)")).not.toBe(songKey("Song (Instrumental)"));
   });
 
   it("keeps part numbers and reprises, which are different tunes, wherever they are written", () => {
@@ -186,10 +193,6 @@ describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
     expect(reviewBridge(bridge, "t", "b")).toEqual({ bridge, removeTwin: false });
   });
 
-  it("leaves the queue alone once the instrumental has had its turn, so a copy the person added again stays", () => {
-    expect(reviewBridge({ ...bridge, morphStartSec: 55 }, "b", "c")).toEqual({ bridge: null, removeTwin: false });
-  });
-
   it("ends when the switch (or Auto-DJ) is turned off before the twin plays, and lets a twin already playing finish", () => {
     expect(reviewBridge(bridge, "a", "t", false)).toEqual({ bridge: null, removeTwin: true });
     expect(reviewBridge(bridge, "t", "b", false)).toEqual({ bridge, removeTwin: false });
@@ -206,6 +209,13 @@ describe("reviewBridge: what a skip or a re-order does to a bridge", () => {
   it("ends once the next song is playing, or anything else is, and takes out a twin left in the queue", () => {
     expect(reviewBridge(bridge, "b", "c")).toEqual({ bridge: null, removeTwin: true });
     expect(reviewBridge(bridge, "x", "y")).toEqual({ bridge: null, removeTwin: true });
+  });
+});
+
+describe("twinReadout", () => {
+  it("names both songs, with the reasons when they are given", () => {
+    expect(twinReadout("A", 4, "B", [{ kind: "bpm-gap", bpmDelta: 12 }])).toBe("A → its instrumental (4 bars) → B · tempo gap of 12 BPM");
+    expect(twinReadout("A", 8, "C")).toBe("A → its instrumental (8 bars) → C");
   });
 });
 

@@ -1231,8 +1231,12 @@ export const useStore = create<PlayerState>()(
           return;
         }
         const [nextTrack, ...rest] = queue;
-        // A bridge's instrumental has had its turn once it starts: the same shuffle does not draw it again.
-        const session = shuffleSession && get().twinBridge?.twinId === nextTrack.id ? { ...shuffleSession, unplayedIds: shuffleSession.unplayedIds.filter((id) => id !== nextTrack.id) } : shuffleSession;
+        // A bridge is over as the queue moves off its instrumental. Ended here, not by the deck loop, which can miss a quick skip and has nothing to review after the last song: a copy of the instrumental still queued then is the person's own.
+        const bridge = get().twinBridge;
+        const leavingTwin = bridge != null && currentTrack?.id === bridge.twinId;
+        // The instrumental has had its turn once it starts: the same shuffle does not draw it again.
+        const startingTwin = bridge != null && bridge.twinId === nextTrack.id;
+        const session = shuffleSession && startingTwin ? { ...shuffleSession, unplayedIds: shuffleSession.unplayedIds.filter((id) => id !== nextTrack.id) } : shuffleSession;
 
         // Running low on a DJ-driven shuffle queue — extend it now, in the
         // same tick, so whatever reads queue[0] next never sees it empty.
@@ -1271,6 +1275,7 @@ export const useStore = create<PlayerState>()(
           history: nextHistory,
           currentTimeSec: 0,
           shuffleSession: nextSession,
+          ...(leavingTwin ? { twinBridge: null } : {}),
           ...(nextRadio !== get().radioSession ? { radioSession: nextRadio } : {}),
         });
       },

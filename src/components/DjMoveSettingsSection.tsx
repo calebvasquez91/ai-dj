@@ -25,14 +25,14 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
 
 /**
  * Settings for the DJ moves: a switch for each that is available (its feature flag is on), a frequency slider for stutter and scratch, the
- * scratch volume, and seed radio's automatic start. Every switch starts off. Renders nothing while all four flags are off. Manual EQ on the DJ board is unaffected by any of this.
+ * scratch volume, and seed radio's automatic start. Every switch starts off. Renders nothing while all of those flags are off. Manual EQ on the DJ board is unaffected by any of this.
  */
 export function DjMoveSettingsSection() {
   const settings = useDjMoves((s) => s.settings);
   const update = useDjMoves((s) => s.update);
   const load = useDjMoves((s) => s.load);
   useEffect(load, [load]);
-  if (!DJ_EQ_ENABLED && !STUTTER_ENABLED && !SCRATCH_ENABLED && !SEED_RADIO_ENABLED) return null;
+  if (!DJ_EQ_ENABLED && !STUTTER_ENABLED && !SCRATCH_ENABLED && !SEED_RADIO_ENABLED && !INSTRUMENTAL_BRIDGE_ENABLED) return null;
   return (
     <section className="flex flex-col gap-2" aria-labelledby="dj-moves-heading">
       <h2 id="dj-moves-heading" className="text-sm font-semibold text-muted">

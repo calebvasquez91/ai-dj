@@ -47,7 +47,7 @@ import {
 import { BoundedCache } from "@/lib/boundedCache";
 import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
 import { trustedBpm } from "@/lib/instrumentalBridge";
-import { bridgeEnergy, planTwinBridge, reviewBridge, twinHoldEndSec } from "@/lib/instrumentalTwin";
+import { bridgeEnergy, planTwinBridge, reviewBridge, twinHoldEndSec, twinReadout } from "@/lib/instrumentalTwin";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
@@ -617,6 +617,11 @@ export function DualDeckStage() {
     const cache = mashupBufferCacheRef.current;
     return () => releaseTwinBuffer(cache, twinBridgeUrl);
   }, [twinBridgeUrl]);
+  // ...and the readout stops announcing it.
+  const hasTwinBridge = useStore((s) => s.twinBridge != null);
+  useEffect(() => {
+    if (!hasTwinBridge) useDjMoves.getState().setReadout("bridge", null);
+  }, [hasTwinBridge]);
   // Wall-clock (not track-relative) timestamp of the last mashup, since the
   // cooldown needs to span across tracks/transitions, not reset per-track
   // the way ambience's cooldown does.
@@ -4357,6 +4362,7 @@ export function DualDeckStage() {
 
       const nextTrack = state.queue[0];
       if (!nextTrack) {
+        if (state.twinBridge) useStore.getState().setTwinBridge(null); // nothing is queued, so there is nothing to bridge to
         fadeOutIfEnding(activeEl, duration, currentTime);
         return;
       }
@@ -4371,6 +4377,10 @@ export function DualDeckStage() {
           useStore.getState().setTwinBridge(reviewed.bridge);
           if (!bridgeOn) useStore.getState().setTwinBridgeJudged(null); // switched back on, this pair is judged again
           if (reviewed.removeTwin) useStore.getState().takeBackTwin(state.twinBridge.twinId, state.twinBridge.twinWasAfter);
+          if (reviewed.bridge && reviewed.bridge.bId !== state.twinBridge.bId) {
+            const songTitle = state.localLibrary.find((t) => t.id === reviewed.bridge?.aId)?.title ?? "The song";
+            useDjMoves.getState().setReadout("bridge", twinReadout(songTitle, reviewed.bridge.holdBars, nextTrack.title));
+          }
           return; // the bridge or the queue changed under this tick: judged again on the next
         }
       }
@@ -4568,8 +4578,7 @@ export function DualDeckStage() {
           useDjWeights.getState().categoryWeights,
           { track, analysis: currentAnalysis },
           { track: nextTrack, analysis: nextAnalysis },
-          // (a bridge whose hold is over starts at once, with no time to glide the instrumental's tempo first)
-          { currentElapsedSec: currentTime, noGlide: bridgeDue }
+          { currentElapsedSec: currentTime }
         )
       );
       const clampedWindow = Math.min(

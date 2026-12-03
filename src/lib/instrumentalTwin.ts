@@ -17,16 +17,24 @@ export const TWIN_MIN_ROOM_SEC = 40;
 
 /** Words that mark a bracket as a tag about the edit or the file, not part of the song's name. */
 const EDIT_WORDS = /\b(clean|dirty|explicit|edit|remix|mix|rework|bootleg|instrumental|karaoke|version|radio|extended|club|vip|acapella|acap|intro|outro|quick hit|short|transition|clap|lyrics?|video|audio|official|hd|4k|bpm|blend|flip|redrum|refunk|acappella|party starter|snip hitz|hype|feat|ft|featuring)\b/;
-/** Words that mark a different backing track (a remix, a rework): its bracket keeps the remixer's name, so it only matches its own instrumental. */
-const VERSION_WORDS = /\b(remix|bootleg|rework|redrum|refunk|flip|blend)\b/;
+/** Words that mark a different backing track (a remix, a rework, a VIP version): its bracket keeps the remixer's name, so it only matches its own instrumental. */
+const VERSION_WORDS = /\b(remix|bootleg|rework|redrum|refunk|flip|blend|vip)\b/;
+/** Words that say which cut a "mix" is, not whose: "(Original Mix)", "(Extended Club Mix)". A "mix" with anything else in its bracket ("Jersey Club Mix") is someone's version. */
+const MIX_CUT_WORDS = /\b(mix|original|album|main|club|classic|final|inch|bpm|\d+)\b/g;
 /** The tags taken out of such a bracket, leaving who remade it. */
 const PLAIN_TAGS = /\b(clean|dirty|explicit|edit|instrumental|karaoke|version|radio|extended|short|intro|outro|quick hit|transition|clap|acapella|acappella|acap|lyrics?|video|audio|official|hd|4k)\b/g;
 /** Markers that ARE part of a song's name, wherever they are written: two parts of a song are two different tunes. */
 const PART_MARKERS = /\b(?:part|pt|vol|volume|chapter|act)\b\.?\s*(?:\d+|[ivx]+\b)?|\b(?:reprise|interlude)\b/g;
 
+/** Whether a bracket names another version of the song (VERSION_WORDS, or a named mix). */
+function namesAVersion(inside: string): boolean {
+  if (VERSION_WORDS.test(inside)) return true;
+  return /\bmix\b/.test(inside) && /\p{L}/u.test(inside.replace(PLAIN_TAGS, " ").replace(MIX_CUT_WORDS, " "));
+}
+
 /**
  * What is left of a title once edit tags, "instrumental" and punctuation are taken off: the same song under any edit gives the same key. A bracket is dropped only when it carries a tag word
- * ("Quick Hit Dirty", "Instrumental"); other brackets are part of the name ("A Bar Song (Tipsy)"), a remix or rework keeps who made it, and a part number or "reprise" is kept even inside a tagged bracket.
+ * ("Quick Hit Dirty", "Instrumental"); other brackets are part of the name ("A Bar Song (Tipsy)"), a remix, rework, VIP version or named mix keeps who made it, and a part number or "reprise" is kept even inside a tagged bracket.
  */
 export function songKey(title: string): string {
   return title
@@ -34,7 +42,7 @@ export function songKey(title: string): string {
     .replace(/\(([^()]*)\)|\[([^[\]]*)\]/g, (_, round?: string, square?: string) => {
       const inside = round ?? square ?? "";
       if (/^\s*\d+\s*$/.test(inside)) return " "; // a copy number such as a file's "(1)"
-      if (VERSION_WORDS.test(inside)) return ` ${inside.replace(PLAIN_TAGS, " ")} `;
+      if (namesAVersion(inside)) return ` ${inside.replace(PLAIN_TAGS, " ")} `;
       return EDIT_WORDS.test(inside) ? ` ${(inside.match(PART_MARKERS) ?? []).join(" ")} ` : ` ${inside} `;
     })
     .replace(/\s[-–—]\s*(instrumental|karaoke)\b.*$/g, " ")
@@ -114,8 +122,14 @@ export function planTwinBridge(args: {
     holdBars,
     twinBpm: foldTempo(tempoA, args.twinBpmOf(twin) ?? tempoA),
     reasons: need.reasons,
-    readout: `${a.track.title} → its instrumental (${holdBars} bars) → ${b.track.title} · ${need.reasons.map(describeBridgeReason).join(", ")}`,
+    readout: twinReadout(a.track.title, holdBars, b.track.title, need.reasons),
   };
+}
+
+/** A bridge in one line for the DJ readout. No reasons when it has taken a new destination: they were judged against the old one. */
+export function twinReadout(songTitle: string, holdBars: number, nextTitle: string, reasons: readonly BridgeReason[] = []): string {
+  const why = reasons.length > 0 ? ` · ${reasons.map(describeBridgeReason).join(", ")}` : "";
+  return `${songTitle} → its instrumental (${holdBars} bars) → ${nextTitle}${why}`;
 }
 
 /** A song's energy for judging a pair, or null when it is not known: a failed analysis has no waveform, and its "energy" of 0 would read as a big jump next to any real song. */
@@ -147,12 +161,12 @@ export function bridgeHoldsQueue(bridge: TwinBridge | null, currentId: string): 
 /**
  * What becomes of a bridge when the playing song, the next one or the switch has changed. While A plays with its twin next, it stands (unless the switch, or Auto-DJ, has been turned off). While the twin
  * plays it stands too, and a new next song becomes its destination (it still moves on after its hold). Anything else ends it, and `removeTwin` says the bridge's move of the twin has to be
- * undone: not for the song that is playing, and not once the twin has had its turn (a copy in the queue after that was put there by the person).
+ * undone: not for the song that is playing. (A bridge whose twin has had its turn never gets here: the store ends it as the queue moves off the twin.)
  */
 export function reviewBridge(bridge: TwinBridge, currentId: string, nextId: string, switchedOn = true): { bridge: TwinBridge | null; removeTwin: boolean } {
   if (switchedOn && currentId === bridge.aId && nextId === bridge.twinId) return { bridge, removeTwin: false };
   if (currentId === bridge.twinId && nextId !== bridge.twinId) return { bridge: nextId === bridge.bId ? bridge : { ...bridge, bId: nextId }, removeTwin: false };
-  return { bridge: null, removeTwin: currentId !== bridge.twinId && bridge.morphStartSec == null };
+  return { bridge: null, removeTwin: currentId !== bridge.twinId };
 }
 
 /** The twin's tempo-bar length is counted from where it came in; near the end of its file the hold gives up, leaving TWIN_END_ROOM_SEC for the move to B. */
