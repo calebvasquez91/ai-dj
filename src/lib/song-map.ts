@@ -26,6 +26,8 @@
  *    not a learned model — it cannot tell a verse from a chorus.
  */
 
+import { sameTempo } from "@/lib/tempoRatio";
+
 export const SONG_MAP_VERSION = 1;
 
 export type SongSectionLabel = "intro" | "build" | "drop" | "breakdown" | "body" | "outro";
@@ -797,18 +799,38 @@ export function buildSongMap(
   durationSec: number,
   options: { minDurationSec?: number } = {}
 ): SongMap | null {
-  if (durationSec < (options.minDurationSec ?? MIN_DURATION_SEC) || samples.length < sampleRate * 4) return null;
+  return buildSongMaps(samples, sampleRate, durationSec, options).measured;
+}
+
+/**
+ * `measured` is the map at the tempo the audio itself suggests. `playback` is the one to mix with: the same map, unless `taggedBpm` (the file's own tag)
+ * is a different tempo, in which case its beats are tracked at the tag's tempo instead. The audio's features are computed once for both.
+ */
+export function buildSongMaps(
+  samples: Float32Array,
+  sampleRate: number,
+  durationSec: number,
+  options: { minDurationSec?: number; taggedBpm?: number } = {}
+): { measured: SongMap | null; playback: SongMap | null } {
+  const nothing = { measured: null, playback: null };
+  if (durationSec < (options.minDurationSec ?? MIN_DURATION_SEC) || samples.length < sampleRate * 4) return nothing;
 
   const features = computeSpectralFeatures(samples, sampleRate);
-  if (features.onsetActivity < MIN_ONSET_ACTIVITY) return null;
+  if (features.onsetActivity < MIN_ONSET_ACTIVITY) return nothing;
   const tempo = estimateTempoFromOnsets(features.oss, features.frameRateHz);
   // A low tempoConfidence is NOT a reason to discard the map: it is carried in the output, and isPhraseGridTrustworthy
   // is the gate callers use. Only "no tempo at all" returns null.
-  if (!tempo) return null;
+  const measured = tempo ? mapAtTempo(features, tempo.bpm, durationSec) : null;
+  const tagged = options.taggedBpm;
+  if (tagged == null || !(tagged > 0) || (measured && sameTempo(measured.bpm, tagged))) return { measured, playback: measured };
+  return { measured, playback: mapAtTempo(features, tagged, durationSec) };
+}
 
-  const beatFramesRaw = trackBeatFrames(features.oss, features.frameRateHz, tempo.bpm);
+/** The song map with beats tracked at `tempoBpm`; null when too few beats can be placed. */
+function mapAtTempo(features: SpectralFeatures, tempoBpm: number, durationSec: number): SongMap | null {
+  const beatFramesRaw = trackBeatFrames(features.oss, features.frameRateHz, tempoBpm);
   if (beatFramesRaw.length < 4) return null;
-  const periodFrames = (60 * features.frameRateHz) / tempo.bpm;
+  const periodFrames = (60 * features.frameRateHz) / tempoBpm;
   const tracked = fillBeatGaps(beatFramesRaw.map((f) => refineFrame(features.oss, f)), periodFrames);
   const beatFrames = extendBeatGrid(tracked, periodFrames, features.numFrames);
   const beats = beatFrames.map((f) => r3(frameToSec(f, features)));

@@ -38,6 +38,7 @@ import { AUTO_FX_DEFAULTS, loadAutoFxSettings, saveAutoFxSettings, type AutoFxSe
 import { loadStemAutoSettings, saveStemAutoSettings, type StemAutoSettings } from "@/lib/stemAutoSettings";
 import { loadSongSyncSettings, saveSongSyncSettings } from "@/lib/songSyncSettings";
 import type { SongSyncStatus } from "@/lib/songSync";
+import { fileTagsById, withFileTags } from "@/lib/fileTagAnalysis";
 import type { StemJobState } from "@/lib/stemAutopilot";
 import type { StemCounts } from "@/lib/stemStatus";
 import { judgeStemCandidate } from "@/lib/stemPlanner";
@@ -115,6 +116,11 @@ function patchTrackEverywhere(s: PlayerState, trackId: string, fn: (t: Track) =>
 }
 
 const sameIds = (a: Track[], b: Track[]) => a.length === b.length && a.every((t, i) => t.id === b[i].id);
+
+/** A song's file tags, from wherever the store holds the song (the library normally; the queue or an analysis request before it has loaded). */
+function storedFileTags(s: PlayerState, trackId: string) {
+  return fileTagsById(trackId, s.localLibrary, [s.currentTrack], s.queue, s.analysisRequests);
+}
 
 /** An active self-extending Shuffle Play session — see startShuffle/extendShuffleQueue in lib/shuffle.ts. Null whenever the queue isn't currently DJ-driven (a manual track click, playlist, or direct queue clears it via playTrackList). */
 interface ShuffleSession {
@@ -969,7 +975,7 @@ export const useStore = create<PlayerState>()(
           const trackAnalysis: Record<string, TrackAnalysis> = {};
           const trackLyricalFingerprints: Record<string, LyricalFingerprint> = {};
           const localLibrary: Track[] = tracks.map(({ analysis, lyricalFingerprint, ...track }) => {
-            if (analysis) trackAnalysis[track.id] = analysis;
+            if (analysis) trackAnalysis[track.id] = withFileTags(analysis, track.fileTags);
             if (lyricalFingerprint) trackLyricalFingerprints[track.id] = deserializeFingerprint(lyricalFingerprint);
             return track;
           });
@@ -998,7 +1004,8 @@ export const useStore = create<PlayerState>()(
         }));
       },
       setTrackAnalysis: (trackId, analysis) => {
-        set((s) => ({ trackAnalysis: { ...s.trackAnalysis, [trackId]: analysis } }));
+        // The mixing reads it with the song's file tags laid over it; the server gets the measurement as it was made.
+        set((s) => ({ trackAnalysis: { ...s.trackAnalysis, [trackId]: withFileTags(analysis, storedFileTags(s, trackId)) } }));
         // Cache it server-side so it's never recomputed for this track again. The song map stays out of the request:
         // the server has nowhere to store it, so sending it would only be wasted upload.
         const persistable: Partial<TrackAnalysis> = { ...analysis };
@@ -1011,7 +1018,7 @@ export const useStore = create<PlayerState>()(
       setTrackSongMap: (trackId, songMap) =>
         set((s) => {
           const existing = s.trackAnalysis[trackId];
-          return existing ? { trackAnalysis: { ...s.trackAnalysis, [trackId]: { ...existing, songMap } } } : s;
+          return existing ? { trackAnalysis: { ...s.trackAnalysis, [trackId]: withFileTags({ ...existing, songMap }, storedFileTags(s, trackId)) } } : s;
         }),
       setLyricalFingerprint: (trackId, fingerprint) => {
         set((s) => ({ trackLyricalFingerprints: { ...s.trackLyricalFingerprints, [trackId]: fingerprint } }));

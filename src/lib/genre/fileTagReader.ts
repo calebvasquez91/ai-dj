@@ -9,6 +9,7 @@ import { parseStream, parseWebStream } from "music-metadata";
 import { getStorageBackend, localFilePath } from "@/lib/storage";
 import type { ProviderInput } from "@/lib/genre/types";
 import { advisoryFromNative, type RawFileTags } from "@/lib/genre/fileTags";
+import { tagValuesFrom, type TagValues } from "@/lib/tagBpmKey";
 
 const READ_OPTIONS = { duration: false, skipCovers: true, skipPostHeaders: true } as const;
 
@@ -51,32 +52,42 @@ function yearOf(common: { year?: number; date?: string }): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export async function readFileTags(input: ProviderInput): Promise<RawFileTags | null> {
-  if (!input.storageKey) return null;
-  let parsed: Awaited<ReturnType<typeof parseStream>>;
+/** The parsed tags of a stored file, or null when a blob cannot be fetched. */
+async function parseStored(storageKey: string, mimeType: string | undefined, timeoutMs: number): Promise<Awaited<ReturnType<typeof parseStream>> | null> {
   if (getStorageBackend() === "local") {
     // An upload is stored under its id with no extension, so the parser cannot learn the format from the name (opening it by
     // path fails): tell it the MIME type the upload was recorded with. The file is read whole, which also keeps a tag at the
     // end of it (ID3v1) readable; this backend is for development, where files are local.
-    const path = localFilePath(input.storageKey);
+    const path = localFilePath(storageKey);
     // Stat first: a stream for a missing file would raise an error event with nobody listening yet.
     const { size } = await stat(path);
     const stream = createReadStream(path);
     try {
-      parsed = await parseStream(stream, { ...fileInfoHint(input.mimeType), size }, READ_OPTIONS);
+      return await parseStream(stream, { ...fileInfoHint(mimeType), size }, READ_OPTIONS);
     } finally {
       stream.destroy();
     }
-  } else {
-    const res = await fetch(input.storageKey, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok || !res.body) return null;
-    try {
-      parsed = await parseWebStream(res.body, { ...fileInfoHint(input.mimeType), size: Number(res.headers.get("content-length")) || undefined }, READ_OPTIONS);
-    } finally {
-      // The reader has what it needs; do not keep downloading the rest.
-      await res.body.cancel().catch(() => undefined);
-    }
   }
+  const res = await fetch(storageKey, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok || !res.body) return null;
+  try {
+    return await parseWebStream(res.body, { ...fileInfoHint(mimeType), size: Number(res.headers.get("content-length")) || undefined }, READ_OPTIONS);
+  } finally {
+    // The reader has what it needs; do not keep downloading the rest.
+    await res.body.cancel().catch(() => undefined);
+  }
+}
+
+export async function readFileTags(input: ProviderInput): Promise<RawFileTags | null> {
+  if (!input.storageKey) return null;
+  const parsed = await parseStored(input.storageKey, input.mimeType, 20_000);
+  if (!parsed) return null;
   const { common, native } = parsed;
   return { genres: (common.genre ?? []).filter((g) => typeof g === "string"), album: common.album ?? null, year: yearOf(common), explicit: advisoryFromNative(native) };
+}
+
+/** The BPM and key a stored file's own tags carry, as the Track.tagBpm / tagKey / tagCamelotKey columns hold them. */
+export async function readTempoKeyTags(storageKey: string, mimeType: string, timeoutMs = 8_000): Promise<TagValues> {
+  const common = (await parseStored(storageKey, mimeType, timeoutMs))?.common;
+  return tagValuesFrom({ bpm: common?.bpm, key: common?.key });
 }

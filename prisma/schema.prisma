@@ -86,9 +86,10 @@ model Track {
   // waveform to auto-analyze at all.
   hotCueOverridesJson String?
 
-  // The BPM and key the song's own file tags carry (ID3 TBPM / TKEY), read once from the stored file (prisma/tag-bpm-key.sql). Kept apart from
+  // The BPM and key the song's own file tags carry (ID3 TBPM / TKEY), read when the song is uploaded (prisma/tag-bpm-key.sql). Kept apart from
   // bpm / key / camelotKey above, which are the app's own analysis: a song with a bpm counts as analysed, and a tag BPM must not make a never-played
-  // song look analysed. Shown in the admin's Music catalog and searched; never read by the mixing. null means the file has no usable tag.
+  // song look analysed. Shown in the admin's Music catalog and searched; the player mixes with them in place of its measurement
+  // (src/lib/fileTagAnalysis.ts) unless the admin set the song by hand. null means the file has no usable tag.
   tagBpm        Float?
   tagKey        String?
   tagCamelotKey String?

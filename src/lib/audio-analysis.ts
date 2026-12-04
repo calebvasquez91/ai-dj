@@ -145,7 +145,8 @@ const WORKER_ANALYSIS_TIMEOUT_MS = 20000;
 function analyzeSamplesInWorker(
   samples: Float32Array,
   sampleRate: number,
-  durationSec: number
+  durationSec: number,
+  taggedBpm?: number
 ): Promise<TrackAnalysis | null> {
   const worker = getAnalysisWorker();
   if (!worker) return Promise.resolve(null);
@@ -156,14 +157,14 @@ function analyzeSamplesInWorker(
   const samplesCopy = samples.slice();
   return callWorker<TrackAnalysis>(
     worker,
-    { samples: samplesCopy, sampleRate, durationSec },
+    { samples: samplesCopy, sampleRate, durationSec, taggedBpm },
     [samplesCopy.buffer],
     WORKER_ANALYSIS_TIMEOUT_MS
   );
 }
 
-/** Browser-only: decodes a track URL and runs the analysis core on its samples (in a Web Worker when available, WASM when available, JS otherwise). */
-export async function analyzeTrackFromUrl(url: string): Promise<TrackAnalysis> {
+/** Browser-only: decodes a track URL and runs the analysis core on its samples (in a Web Worker when available, WASM when available, JS otherwise). `taggedBpm`: the tempo in the file's own tag, which the worker's song map tracks beats at. */
+export async function analyzeTrackFromUrl(url: string, options: { taggedBpm?: number } = {}): Promise<TrackAnalysis> {
   const AudioContextCtor =
     window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioContextCtor();
@@ -172,7 +173,7 @@ export async function analyzeTrackFromUrl(url: string): Promise<TrackAnalysis> {
     const arrayBuffer = await res.arrayBuffer();
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
     const samples = mixToMono(audioBuffer);
-    const workerResult = await analyzeSamplesInWorker(samples, audioBuffer.sampleRate, audioBuffer.duration);
+    const workerResult = await analyzeSamplesInWorker(samples, audioBuffer.sampleRate, audioBuffer.duration, options.taggedBpm);
     if (workerResult) return workerResult;
     const wasmResult = await tryAnalyzeSamplesWasm(samples, audioBuffer.sampleRate, audioBuffer.duration);
     // No song map here: the worker (which has it) already failed or timed out, and this runs on the main thread.

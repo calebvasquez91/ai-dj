@@ -362,3 +362,22 @@ describe("camelotForKey", () => {
     expect(camelotForKey("not a key")).toBeNull();
   });
 });
+
+describe("analyzeSamples with a tagged tempo", () => {
+  const DURATION = 40;
+  const samples = buildHalfTimeKickGroove(120, DURATION);
+
+  it("tracks the song map's beats at the tag's tempo, and still reports the tempo it measured", () => {
+    const plain = analyzeSamples(samples, SAMPLE_RATE, DURATION);
+    const tagged = analyzeSamples(samples, SAMPLE_RATE, DURATION, { taggedBpm: 60 });
+    expect(Math.abs(tagged.songMap!.bpm / 60 - 1)).toBeLessThan(0.02);
+    expect(tagged.bpm).toBeCloseTo(plain.bpm, 5);
+    expect(tagged.bpmConfidence).toBeCloseTo(plain.bpmConfidence, 5);
+    expect(tagged.beatGridOffsetSec).toBe(plain.beatGridOffsetSec);
+  });
+
+  it("keeps the measured map when the tag agrees with it", () => {
+    const plain = analyzeSamples(samples, SAMPLE_RATE, DURATION);
+    expect(analyzeSamples(samples, SAMPLE_RATE, DURATION, { taggedBpm: 120 }).songMap).toEqual(plain.songMap);
+  });
+});

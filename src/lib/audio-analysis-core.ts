@@ -22,7 +22,7 @@
  * gracefully instead of trusting a bad estimate.
  */
 
-import { buildSongMap, type SongMap } from "@/lib/song-map";
+import { buildSongMaps, type SongMap } from "@/lib/song-map";
 import { bestTempoRatio } from "@/lib/tempoRatio";
 import { PITCH_CLASSES, camelotForKey } from "@/lib/camelot";
 
@@ -547,8 +547,12 @@ export function analyzeSamples(
   samples: Float32Array,
   sampleRate: number,
   durationSec: number,
-  /** `songMap: false` skips the song map (the main-thread fallback does, so a slow device that already timed out in the worker doesn't block the UI for longer). The result's songMap is then undefined. */
-  options: { songMap?: boolean } = {}
+  /**
+   * `songMap: false` skips the song map (the main-thread fallback does, so a slow device that already timed out in the worker doesn't block the UI for
+   * longer). The result's songMap is then undefined. `taggedBpm` is the tempo in the file's own tag: the returned song map tracks beats at it. The
+   * returned tempo and confidence are still the measurement (lib/fileTagAnalysis.ts lays the tag over them), so a tag is never saved as one.
+   */
+  options: { songMap?: boolean; taggedBpm?: number } = {}
 ): TrackAnalysis {
   const envelope = computeEnergyEnvelope(samples, sampleRate);
   const envelopeRateHz = 1 / ENVELOPE_HOP_SEC;
@@ -565,15 +569,18 @@ export function analyzeSamples(
   const { key, confidence: keyConfidence } = estimateKey(samples, sampleRate, durationSec);
   // The song map is an extra: if it throws for any reason the rest of the analysis must still be returned.
   let songMap: SongMap | null | undefined = options.songMap === false ? undefined : null;
+  let measuredMap: SongMap | null = null;
   if (options.songMap !== false) {
     try {
-      songMap = buildSongMap(samples, sampleRate, durationSec);
+      const maps = buildSongMaps(samples, sampleRate, durationSec, { taggedBpm: options.taggedBpm });
+      measuredMap = maps.measured;
+      songMap = maps.playback;
     } catch {
       songMap = null;
     }
   }
 
-  const { bpm: rawBpm, confidence: bpmConfidence } = reconcileTempo(simpleTempo, songMap);
+  const { bpm: rawBpm, confidence: bpmConfidence } = reconcileTempo(simpleTempo, measuredMap);
   const usableBpm = bpmConfidence >= MIN_TEMPO_CONFIDENCE ? rawBpm : FALLBACK_BPM;
 
   return {

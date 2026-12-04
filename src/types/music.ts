@@ -17,7 +17,17 @@ export interface GenreTag {
 /** `auto`: classified by the pipeline and trusted; `needs-review`: low confidence or sources disagree; `confirmed`: a person set it, and no re-run overwrites it. */
 export type GenreStatus = "auto" | "needs-review" | "confirmed";
 
+/** The BPM and key a song's own file tags carry. The mixing uses them in place of the app's measurement (src/lib/fileTagAnalysis.ts). */
+export interface FileTags {
+  bpm?: number;
+  /** As the app writes keys, e.g. "A minor"; comes with camelotKey. */
+  key?: string;
+  camelotKey?: string;
+}
+
 interface TrackBase {
+  /** Absent when the file has no usable BPM or key tag, and when the admin set the song's tempo or key by hand (that beats the file). */
+  fileTags?: FileTags;
   id: string;
   title: string;
   artist: string;

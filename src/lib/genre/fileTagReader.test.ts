@@ -9,7 +9,7 @@ vi.mock("@/lib/storage", () => ({
   localFilePath: (key: string) => path.join(dir, key),
 }));
 
-import { fileInfoHint, readFileTags } from "@/lib/genre/fileTagReader";
+import { fileInfoHint, readFileTags, readTempoKeyTags } from "@/lib/genre/fileTagReader";
 import { createFileTagProvider } from "@/lib/genre/fileTags";
 
 const latin1 = (s: string) => Buffer.from(s, "latin1");
@@ -83,5 +83,16 @@ describe("readFileTags on a stored upload", () => {
     const r = await provider.classify({ trackId: "t", title: "x", artist: "y", durationSec: 1, source: "local", storageKey: "junk", mimeType: "audio/mpeg" });
     expect(r.tags).toEqual([]);
     expect(r.note).toMatch(/could not read|no readable|no genre/);
+  });
+});
+
+describe("readTempoKeyTags on a stored upload", () => {
+  it("reads the BPM and key a file's tags carry, and nulls when it has none", async () => {
+    const body = Buffer.concat([text("TIT2", "Song"), text("TBPM", "125"), text("TKEY", "Am")]);
+    const audio = Buffer.concat(Array.from({ length: 12 }, () => Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(413)])));
+    await writeFile(path.join(dir, "tempo"), Buffer.concat([latin1("ID3"), Buffer.from([3, 0, 0]), syncsafe(body.length), body, audio]));
+    await writeFile(path.join(dir, "no-tempo"), mp3({}));
+    expect(await readTempoKeyTags("tempo", "audio/mpeg")).toEqual({ tagBpm: 125, tagKey: "A minor", tagCamelotKey: "8A" });
+    expect(await readTempoKeyTags("no-tempo", "audio/mpeg")).toEqual({ tagBpm: null, tagKey: null, tagCamelotKey: null });
   });
 });

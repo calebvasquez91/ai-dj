@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Track as PrismaTrack } from "@/generated/prisma/client";
-import { toTrackApiResponse } from "./trackApi";
+import { toTrackApiResponse, toTrackSummary } from "./trackApi";
 
 function makePrismaTrack(overrides: Partial<PrismaTrack> = {}): PrismaTrack {
   return {
@@ -92,5 +92,37 @@ describe("per-person data on a shared song", () => {
 
   it("ignores a value that is not a real mark", () => {
     expect(toTrackApiResponse(song, { playPreference: "maybe" }).playPreference).toBeUndefined();
+  });
+});
+
+describe("the file's own tags", () => {
+  const tagged = { tagBpm: 118, tagKey: "G# minor", tagCamelotKey: "1A" } as const;
+
+  it("sends them beside the measurement, which stays as it was", () => {
+    const res = toTrackApiResponse(makePrismaTrack({ ...tagged, bpm: 77, bpmConfidence: 0.39 }));
+    expect(res.fileTags).toEqual({ bpm: 118, key: "G# minor", camelotKey: "1A" });
+    expect(res.analysis?.bpm).toBe(77);
+    expect(res.analysis?.camelotKey).toBeNull();
+  });
+
+  it("sends them for a song nobody has played, without making it look analysed", () => {
+    const res = toTrackApiResponse(makePrismaTrack(tagged));
+    expect(res.fileTags?.bpm).toBe(118);
+    expect(res.analysis).toBeNull();
+  });
+
+  it("sends them on a playlist's songs too", () => {
+    expect(toTrackSummary(makePrismaTrack(tagged)).fileTags).toEqual({ bpm: 118, key: "G# minor", camelotKey: "1A" });
+  });
+
+  it("sends only what the file has", () => {
+    expect(toTrackApiResponse(makePrismaTrack({ tagBpm: 100 })).fileTags).toEqual({ bpm: 100 });
+    expect(toTrackApiResponse(makePrismaTrack({ tagKey: "A minor", tagCamelotKey: "8A" })).fileTags).toEqual({ key: "A minor", camelotKey: "8A" });
+    expect(toTrackApiResponse(makePrismaTrack()).fileTags).toBeUndefined();
+  });
+
+  it("leaves them out of a song the admin set by hand", () => {
+    expect(toTrackApiResponse(makePrismaTrack({ ...tagged, bpm: 120, bpmSource: "manual" })).fileTags).toBeUndefined();
+    expect(toTrackSummary(makePrismaTrack({ ...tagged, bpm: 120, bpmSource: "manual" })).fileTags).toBeUndefined();
   });
 });

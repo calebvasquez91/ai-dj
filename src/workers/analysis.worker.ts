@@ -25,10 +25,12 @@ interface AnalysisWorkerRequest {
   samples: Float32Array;
   sampleRate: number;
   durationSec: number;
+  /** The tempo in the file's own tag, if it has one: the song map tracks beats at it. */
+  taggedBpm?: number;
 }
 
 onmessage = (event: MessageEvent<AnalysisWorkerRequest>) => {
-  const { id, samples, sampleRate, durationSec } = event.data;
-  const result = analyzeSamples(samples, sampleRate, durationSec);
+  const { id, samples, sampleRate, durationSec, taggedBpm } = event.data;
+  const result = analyzeSamples(samples, sampleRate, durationSec, { taggedBpm });
   postMessage({ id, result });
 };

@@ -900,7 +900,7 @@ export function DualDeckStage() {
     const state = useStore.getState();
     analyzingIdRef.current = track.id;
     if (kind === "fresh") state.startAnalyzing(track.id);
-    const run = withTimeout(analyzeTrackFromUrl(track.sourceUrl), ANALYSIS_JOB_TIMEOUT_MS, "Track analysis");
+    const run = withTimeout(analyzeTrackFromUrl(track.sourceUrl, { taggedBpm: track.fileTags?.bpm }), ANALYSIS_JOB_TIMEOUT_MS, "Track analysis");
     // An "upgrade" adds the song map (src/lib/song-map.ts), silently — the server can't store one yet — and keeps the
     // persisted numbers as they are, except the tempo: analyses saved before the song map's tempo estimator was used
     // read most 120 BPM tracks as 60, so when the fresh run disagrees the whole fresh analysis replaces it (and is

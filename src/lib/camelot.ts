@@ -61,8 +61,8 @@ export function camelotCompatibility(a: string | null, b: string | null): number
 export const MIN_KEY_CONFIDENCE_FOR_SCORING = 0.15;
 
 /**
- * The Camelot code to use for a song's key in a harmonic decision, or null: only the app's own analysis counts, and only when it was sure enough. A key read from the
- * file's own tag (Track.tagCamelotKey) is never used: it is whatever someone typed, and the mixing deliberately never reads it either.
+ * The Camelot code to use for a song's key when the server curates, or null: only the app's own analysis counts here, and only when it was sure enough. A key read
+ * from the file's own tag (Track.tagCamelotKey) is not used by these helpers. The player is different: its mixing does use file tags (lib/fileTagAnalysis.ts).
  */
 export function trustedCamelot(camelotKey: string | null | undefined, keyConfidence: number | null | undefined): string | null {
   if (!camelotKey || keyConfidence == null || !(keyConfidence >= MIN_KEY_CONFIDENCE_FOR_SCORING)) return null;
