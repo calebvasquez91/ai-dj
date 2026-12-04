@@ -392,12 +392,15 @@ async function reanalyzeTrack(track: LocalTrack): Promise<string> {
       if (pinned != null) store.setTrackSongMap(track.id, fresh.songMap ?? null);
       return `Re-read ${track.title}: it fell back to the neutral tempo again (${after}); kept what was saved (${before}).`;
     }
-    if (!saved || tempoChanged(saved, fresh) || fresh.bpmConfidence > saved.bpmConfidence) {
+    // A tempo set by hand is the admin's, not a reading to improve on: nothing measured here replaces it.
+    const hand = track.handSet?.bpm;
+    const handStands = `Re-read ${track.title}: it measured ${after}; the tempo set by hand (${hand} BPM) stands.`;
+    if (!saved || (hand == null && (tempoChanged(saved, fresh) || fresh.bpmConfidence > saved.bpmConfidence))) {
       store.setTrackAnalysis(track.id, fresh);
-      return `Re-read ${track.title}: ${before} to ${after}, saved.`;
+      return hand == null ? `Re-read ${track.title}: ${before} to ${after}, saved.` : handStands;
     }
     store.setTrackSongMap(track.id, fresh.songMap ?? null);
-    return `Re-read ${track.title}: the same tempo (${after}); nothing to save.`;
+    return hand == null ? `Re-read ${track.title}: the same tempo (${after}); nothing to save.` : handStands;
   } catch (e) {
     return `Re-read ${track.title} failed: ${e instanceof Error ? e.message : String(e)}.`;
   }

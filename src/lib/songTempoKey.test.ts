@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handSetFields, manualSourceFor, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
+import { handSetFields, holdsNoMeasurement, manualSourceFor, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
 
 const song = (over: Partial<TempoKeyColumns> = {}): TempoKeyColumns => ({
   title: "Song (Clean)",
@@ -30,6 +30,21 @@ describe("titleNamesTwoTempos", () => {
   it("leaves ordinary titles alone", () => {
     for (const title of ["12 to 12 (Clean)", "Súbelo ID002-24", "Hits 90-100 Club Mix", "Break Up 1999-2000", "Transition (Intro 128)", "Switch 126-126", "Break 24-7"])
       expect(titleNamesTwoTempos(title), title).toBe(false);
+  });
+});
+
+describe("holdsNoMeasurement", () => {
+  const row = { source: "local", waveformPeaksJson: "[]" as string | null, beatGridOffsetSec: 0 as number | null };
+
+  it("is true for a local song with nothing stored, or only the stand-in of a failed analysis", () => {
+    expect(holdsNoMeasurement(row)).toBe(true);
+    expect(holdsNoMeasurement({ ...row, waveformPeaksJson: null, beatGridOffsetSec: null })).toBe(true);
+  });
+
+  it("is false once anything was measured, and for a video", () => {
+    expect(holdsNoMeasurement({ ...row, waveformPeaksJson: "[0.5]" })).toBe(false);
+    expect(holdsNoMeasurement({ ...row, beatGridOffsetSec: 0.4 })).toBe(false);
+    expect(holdsNoMeasurement({ ...row, source: "youtube" })).toBe(false);
   });
 });
 

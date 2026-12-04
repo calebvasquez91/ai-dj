@@ -71,6 +71,13 @@ export function selectionAnalysis(track: Track, analyses: Record<string, TrackAn
   };
 }
 
+/** The tempo and key a song is listed and searched by (Add Music): its analysis when there is a real one, else what its tags or a hand edit say. */
+export function listedTempoKey(track: Track, analysis: TrackAnalysis | undefined): { bpm: number | null; key: string | null } {
+  const real = analysis && !analysis.fallback ? analysis : null;
+  const bpm = real ? real.bpm : (chooseTempo(null, track)?.bpm ?? (track.source === "local" ? (track.bpm ?? null) : null));
+  return { bpm: bpm != null && bpm > 0 ? bpm : null, key: real ? real.camelotKey : (chooseKey(track)?.camelotKey ?? null) };
+}
+
 /** A deck's tempo badge. Only a local song with nothing stored yet is still being analysed: a stored analysis, a failed one included, will not change by waiting. */
 export function deckTempoLabel(track: Track, analysis: TrackAnalysis | undefined): string {
   // A tempo from a tag or a hand edit (`measured` is then set) is known even when the analysis under it failed.

@@ -6,7 +6,7 @@ import type { Track } from "@/types/music";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { SerializedLyricalFingerprint } from "@/lib/lyrics";
 import { getStorageBackend } from "@/lib/storage";
-import { handSetFields, tempoKeySourcesOf } from "@/lib/songTempoKey";
+import { handSetFields, holdsNoMeasurement, tempoKeySourcesOf } from "@/lib/songTempoKey";
 
 export type TrackApiResponse = Track & {
   analysis: TrackAnalysis | null;
@@ -35,7 +35,7 @@ function parseHotCues(json: string | null | undefined): Track["hotCueOverrides"]
 export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData): TrackApiResponse {
   // A tempo set by hand on a song nobody has played yet is not an analysis: the player still has to measure everything else (the hand-set value
   // reaches it in handSet). The same goes for a song whose only saved analysis is the empty stand-in of a failed one.
-  const neverMeasured = track.source === "local" && handSetFields(track.bpmSource).tempo && (!track.waveformPeaksJson || track.waveformPeaksJson === "[]");
+  const neverMeasured = handSetFields(track.bpmSource).tempo && holdsNoMeasurement(track);
   const analysis: TrackAnalysis | null =
     track.bpm == null || neverMeasured
       ? null

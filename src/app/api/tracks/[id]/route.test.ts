@@ -166,6 +166,26 @@ describe("PATCH /api/tracks/[id]: what is shared and what is each person's own",
     expect(mocks.update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { key: "C" } });
   });
 
+  it("lets anyone's real analysis replace the stand-in a failed one saved, but not a hand-set tempo", async () => {
+    const standIn = { ...song, bpm: 120, bpmConfidence: 0, beatGridOffsetSec: 0, energyOnsetSec: 0, keyConfidence: 0, waveformPeaksJson: "[]" };
+    const fresh = { bpm: 124, bpmConfidence: 0.8, beatGridOffsetSec: 0.4, energyOnsetSec: 2, keyConfidence: 0.3, waveformPeaks: [0.5] };
+    const written = { bpm: 124, bpmConfidence: 0.8, beatGridOffsetSec: 0.4, energyOnsetSec: 2, keyConfidence: 0.3, waveformPeaksJson: "[0.5]" };
+
+    mocks.findUnique.mockResolvedValue(standIn);
+    await PATCH(patch({ analysis: fresh }), ctx);
+    expect(mocks.update).toHaveBeenLastCalledWith({ where: { id: "t1" }, data: written });
+
+    mocks.findUnique.mockResolvedValue({ ...standIn, bpm: 100, bpmConfidence: 1, bpmSource: "manual-tempo" });
+    await PATCH(patch({ analysis: fresh }), ctx);
+    expect(mocks.update).toHaveBeenLastCalledWith({ where: { id: "t1" }, data: { beatGridOffsetSec: 0.4, energyOnsetSec: 2, keyConfidence: 0.3, waveformPeaksJson: "[0.5]" } });
+  });
+
+  it("does not let a request without a waveform write over that stand-in", async () => {
+    mocks.findUnique.mockResolvedValue({ ...song, bpm: 120, bpmConfidence: 0, beatGridOffsetSec: 0, waveformPeaksJson: "[]" });
+    await PATCH(patch({ analysis: { bpm: 60, waveformPeaks: [] } }), ctx);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("answers 200 and writes nothing when everything sent is already set", async () => {
     mocks.findUnique.mockResolvedValue({ ...song, bpm: 120, lyricalFingerprintJson: '{"words":[],"moodTags":[]}' });
     const res = await PATCH(patch({ analysis: { bpm: 1 }, lyricalFingerprint: null }), ctx);

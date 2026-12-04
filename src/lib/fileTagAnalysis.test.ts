@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tempoChanged } from "@/lib/analysisJobs";
 import { fallbackAnalysis, type TrackAnalysis } from "@/lib/audio-analysis-core";
-import { deckTempoLabel, findSong, isPlaceholderAnalysis, measuredTempoOf, pinnedTempo, selectionAnalysis, withFileTags } from "@/lib/fileTagAnalysis";
+import { deckTempoLabel, findSong, isPlaceholderAnalysis, listedTempoKey, measuredTempoOf, pinnedTempo, selectionAnalysis, withFileTags } from "@/lib/fileTagAnalysis";
 import { MIN_KEY_CONFIDENCE_FOR_SCORING, MIN_TEMPO_CONFIDENCE_FOR_TRUST, planTransition } from "@/lib/mix-engine";
 import type { SongMap } from "@/lib/song-map";
 import { planSongSync } from "@/lib/songSync";
@@ -175,6 +175,24 @@ describe("deckTempoLabel", () => {
     expect(deckTempoLabel(video({ bpmSource: "metadata" } as Partial<Track>), measured())).toBe("77 BPM (est.)");
     expect(deckTempoLabel(video({ bpmSource: "tap" } as Partial<Track>), measured())).toBe("77 BPM");
     expect(deckTempoLabel(video({ bpmSource: "metadata", handSet: { bpm: 100 } } as Partial<Track>), measured())).toBe("77 BPM");
+  });
+});
+
+describe("listedTempoKey", () => {
+  it("lists a song with no analysis, or only a failed one, by its tags", () => {
+    expect(listedTempoKey(track("t", tagged), undefined)).toEqual({ bpm: 118, key: "1A" });
+    expect(listedTempoKey(track("t", tagged), withFileTags(fallbackAnalysis(), tagged))).toEqual({ bpm: 118, key: "1A" });
+  });
+
+  it("puts a hand edit over the tag, a cleared key included", () => {
+    const song = track("t", { fileTags: { bpm: 118 }, handSet: { bpm: 100, key: null, camelotKey: null } });
+    expect(listedTempoKey(song, undefined)).toEqual({ bpm: 100, key: null });
+  });
+
+  it("uses a real analysis as it stands, and says nothing about an unknown song", () => {
+    expect(listedTempoKey(track("t", tagged), withFileTags(measured(), tagged))).toEqual({ bpm: 118, key: "1A" });
+    expect(listedTempoKey(track("t"), measured())).toEqual({ bpm: 77, key: "8B" });
+    expect(listedTempoKey(track("t"), fallbackAnalysis())).toEqual({ bpm: null, key: null });
   });
 });
 

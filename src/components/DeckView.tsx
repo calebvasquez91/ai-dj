@@ -195,7 +195,14 @@ function DeckCard({
       {/* A tempo the admin set by hand stands: there is nothing a tap could change. */}
       {track.source === "youtube" && track.handSet?.bpm == null && <TapTempoControl key={track.id} trackId={track.id} />}
       <EnergyGraph peaks={analysis?.waveformPeaks ?? []} progressRatio={progressRatio} />
-      <Waveform peaks={analysis?.waveformPeaks ?? []} pending={!analysis && track.source === "local"} progressRatio={progressRatio}markerRatio={markerRatio} spooky={spooky} colors={waveColors} />
+      <Waveform
+        peaks={analysis?.waveformPeaks ?? []}
+        pending={!analysis && track.source === "local"}
+        progressRatio={progressRatio}
+        markerRatio={markerRatio}
+        spooky={spooky}
+        colors={waveColors}
+      />
       {hotCues && currentTimeSec != null && (
         <HotCuePads trackId={track.id} slots={hotCues} currentTimeSec={currentTimeSec} />
       )}

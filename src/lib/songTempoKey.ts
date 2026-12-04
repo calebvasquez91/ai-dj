@@ -29,6 +29,14 @@ export function manualSourceFor(previous: string | null | undefined, edit: { tem
   return tempo && key ? MANUAL_BPM_SOURCE : tempo ? MANUAL_TEMPO_SOURCE : MANUAL_KEY_SOURCE;
 }
 
+/**
+ * True when a local song's stored columns hold nothing the app measured: no analysis yet, or only the empty stand-in a failed one used to save (no
+ * waveform, the beat anchor at zero). A hand-set value may sit beside it. A YouTube video never has a waveform, so this says nothing about one.
+ */
+export function holdsNoMeasurement(row: { source: string; waveformPeaksJson?: string | null; beatGridOffsetSec?: number | null }): boolean {
+  return row.source === "local" && (!row.waveformPeaksJson || row.waveformPeaksJson === "[]") && !row.beatGridOffsetSec;
+}
+
 // DJ pool tempo-change edits name both tempos ("120-104 Transition", "Segue 103-111") and carry only one BPM tag.
 const TEMPO_CHANGE_WORDS = /transition|segue|wordplay|switch|break|bpm/i;
 const NUMBER_PAIR = /(?<![\d.])(\d{2,3})\s*(?:-|–|—|>|→|\bto\b)\s*(\d{2,3})(?![\d.])/gi;

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { searchForAddMusic, type AddMusicResult, type TrackFacts } from "@/lib/addMusicSearch";
+import { listedTempoKey } from "@/lib/fileTagAnalysis";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
 import { TrackThumbnail } from "@/components/TrackThumbnail";
 import { CloseIcon } from "@/components/Icons";
@@ -99,11 +100,7 @@ export function AddMusicBar({ playlist }: { playlist: Playlist }) {
 
   const results = useMemo(() => {
     if (!expanded) return [];
-    const facts = (t: Track): TrackFacts => {
-      const a = trackAnalysis[t.id];
-      const bpm = a && !a.fallback ? a.bpm : t.source === "local" ? (t.bpm ?? null) : null;
-      return { bpm: bpm && bpm > 0 ? bpm : null, key: a && !a.fallback ? a.camelotKey : null };
-    };
+    const facts = (t: Track): TrackFacts => listedTempoKey(t, trackAnalysis[t.id]);
     return searchForAddMusic({ library, playlistTrackIds, keepIds: justAdded, facts, query: debounced, spookyPlaylist });
   }, [expanded, library, playlistTrackIds, justAdded, trackAnalysis, debounced, spookyPlaylist]);
 
