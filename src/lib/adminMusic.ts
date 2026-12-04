@@ -76,7 +76,7 @@ export const missingAnyWhere: Prisma.TrackWhereInput = { OR: [missingArtistWhere
 /**
  * The database filter for the search box. Every word has to match something about the song (so "daddy yankee 95" narrows rather than widens):
  * its artist, name, genre or subgenre, a tag, its key, or, for a number, its BPM to within half a beat. A BPM or key matches whether it is the file's tag
- * or the app's own (the table can show either, and the other underneath).
+ * or the app's own: the row shows the one the player mixes with, and the others underneath (toMusicRow).
  */
 export function musicWhere(q: string, missing: boolean): Prisma.TrackWhereInput {
   const words = q.split(/\s+/).filter(Boolean).slice(0, MAX_SEARCH_WORDS);
@@ -95,7 +95,8 @@ export function musicWhere(q: string, missing: boolean): Prisma.TrackWhereInput 
     if (!JSON_PUNCTUATION.test(word)) options.push({ tagsJson: { contains: word, mode: insensitive } });
     if (Number.isFinite(n) && n >= MIN_BPM && n <= MAX_BPM) {
       const near = { gte: n - 0.5, lte: n + 0.5 };
-      options.push({ bpm: near }, { tagBpm: near });
+      // The stand-in a failed analysis saved (confidence 0) is not shown beside a tag, so it is not searched there either.
+      options.push({ AND: [{ bpm: near }, { OR: [{ bpmConfidence: null }, { bpmConfidence: { gt: 0 } }, { tagBpm: null }] }] }, { tagBpm: near });
     }
     return { OR: options };
   });
@@ -136,7 +137,9 @@ export type TempoKeyRow = TempoKeyColumns & { bpmConfidence: number | null };
 /** The tempo the table shows for a song: the one the player mixes with (lib/songTempoKey.ts), else whatever is on file. */
 export function shownBpm(song: TempoKeyRow): number | null {
   const measured = song.bpm == null ? null : { bpm: song.bpm, bpmConfidence: song.bpmConfidence ?? 0, fallback: false };
-  return chooseTempo(measured, tempoKeySourcesOf(song))?.bpm ?? song.bpm ?? song.tagBpm;
+  // A confidence of 0 is the stand-in saved for a failed analysis: a tag on file says more.
+  const onFile = song.bpmConfidence === 0 ? (song.tagBpm ?? song.bpm) : (song.bpm ?? song.tagBpm);
+  return chooseTempo(measured, tempoKeySourcesOf(song))?.bpm ?? onFile;
 }
 
 /** The Camelot code the table shows for a song: the one the player mixes with, else whatever is on file. */
@@ -211,11 +214,17 @@ export type MusicRow = {
   bpmTagUnused: boolean;
   /** The app's own measurement, when it differs from the BPM shown. */
   measuredBpm: number | null;
+  /** The file's tag BPM, when the BPM shown is something else. */
+  otherTagBpm: number | null;
   key: string | null;
   camelot: string | null;
   keyFromTag: boolean;
-  /** The app's own key, when it differs from the one shown. */
+  /** The app's own key, when it differs from the one shown, and its Camelot code. */
   measuredKey: string | null;
+  measuredCamelot: string | null;
+  /** The file's tag key and code, when the key shown is something else. */
+  otherTagKey: string | null;
+  otherTagCamelot: string | null;
   tags: string[];
   durationSec: number;
   addedAt: string;
@@ -237,13 +246,16 @@ export function toMusicRow(song: MusicSongRow): MusicRow {
   const sources = tempoKeySourcesOf(song);
   const bpm = shownBpm(song);
   const handBpm = sources.handSet?.bpm != null;
-  // From the tag: the player's choice is the tag, or the tag is all there is.
-  const bpmFromTag = !handBpm && bpm != null && bpm === song.tagBpm && bpm !== song.bpm;
   // A confidence of 0 is the stand-in saved for a failed analysis, not something the app measured.
   const measured = song.bpmConfidence === 0 ? null : song.bpm;
+  // From the tag: the player's choice is the tag, or the tag is all there is.
+  const bpmFromTag = !handBpm && bpm != null && bpm === song.tagBpm && bpm !== measured;
   const chosenKey = chooseKey(sources);
   const key = chosenKey ? chosenKey.key : song.key ?? song.tagKey;
   const keyFromTag = chosenKey ? chosenKey.from === "tag" : song.key == null && song.tagKey != null;
+  const camelot = shownCamelot(song);
+  const measuredKey = song.key != null && song.key !== key ? song.key : null;
+  const tagKeyElsewhere = !keyFromTag && (song.tagKey !== key || song.tagCamelotKey !== camelot);
   return {
     id: song.id,
     artist: song.artist,
@@ -257,10 +269,14 @@ export function toMusicRow(song: MusicSongRow): MusicRow {
     bpmFromTag,
     bpmTagUnused: bpmFromTag && titleNamesTwoTempos(song.title),
     measuredBpm: measured != null && bpm != null && Math.abs(measured - bpm) >= 0.05 ? measured : null,
+    otherTagBpm: song.tagBpm != null && (bpm == null || Math.abs(song.tagBpm - bpm) >= 0.05) ? song.tagBpm : null,
     key,
-    camelot: shownCamelot(song),
+    camelot,
     keyFromTag,
-    measuredKey: song.key != null && song.key !== key ? song.key : null,
+    measuredKey,
+    measuredCamelot: measuredKey != null ? song.camelotKey : null,
+    otherTagKey: tagKeyElsewhere ? song.tagKey : null,
+    otherTagCamelot: tagKeyElsewhere ? song.tagCamelotKey : null,
     tags: parseStringArray(song.tagsJson),
     durationSec: song.durationSec,
     addedAt: song.createdAt.toISOString(),

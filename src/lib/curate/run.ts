@@ -32,7 +32,7 @@ export interface CurateRequestBody {
 
 export interface CurateDeps {
   parseWithLlm: (text: string) => Promise<unknown | null>;
-  loadLibrary: () => Promise<{ tracks: Track[]; bpmOf: (track: Track) => number | null; /** A track's trusted Camelot key (lib/camelot.ts trustedCamelot), for the order; absent: keys are ignored. */ camelotOf?: (track: Track) => string | null }>;
+  loadLibrary: () => Promise<{ tracks: Track[]; bpmOf: (track: Track) => number | null; /** A track's trusted Camelot key (lib/songTempoKey.ts mixedTempoKey), for the order; absent: keys are ignored. */ camelotOf?: (track: Track) => string | null }>;
   loudnessOf: (trackIds: string[]) => Promise<Map<string, number | null>>;
   refine: (request: string, preview: CurationPreview) => Promise<unknown | null>;
   discover: (seeds: string[], libraryArtists: string[]) => Promise<DiscoverSuggestion[]>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handSetFields, holdsNoMeasurement, manualSourceFor, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
+import { handSetFields, holdsNoMeasurement, manualSourceFor, mixedTempoKey, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
 
 const song = (over: Partial<TempoKeyColumns> = {}): TempoKeyColumns => ({
   title: "Song (Clean)",
@@ -80,5 +80,30 @@ describe("tempoKeySourcesOf", () => {
     const title = "Big Santa (DJ Nasa 120-104 Transition)";
     expect(tempoKeySourcesOf(song({ title }))).toEqual({ fileTags: { key: "A minor", camelotKey: "8A" } });
     expect(tempoKeySourcesOf(song({ title, bpmSource: "manual-tempo" })).handSet).toEqual({ bpm: 85 });
+  });
+});
+
+describe("mixedTempoKey", () => {
+  const stored = (over: Partial<Parameters<typeof mixedTempoKey>[0]> = {}) => ({ ...song(), bpmConfidence: 0.8, keyConfidence: 0.6, ...over });
+  const untagged = { tagBpm: null, tagKey: null, tagCamelotKey: null };
+
+  it("is the tag over the measurement, and a hand edit over both", () => {
+    expect(mixedTempoKey(stored())).toEqual({ bpm: 128, camelot: "8A" });
+    expect(mixedTempoKey(stored(untagged))).toEqual({ bpm: 85, camelot: "8B" });
+    expect(mixedTempoKey(stored({ bpmSource: "manual" }))).toEqual({ bpm: 85, camelot: "8B" });
+    expect(mixedTempoKey(stored({ bpm: 127.6 }))).toEqual({ bpm: 127.6, camelot: "8A" });
+  });
+
+  it("knows a tagged song nobody has played", () => {
+    expect(mixedTempoKey(stored({ bpm: null, bpmConfidence: null, key: null, camelotKey: null, keyConfidence: null }))).toEqual({ bpm: 128, camelot: "8A" });
+  });
+
+  it("gives no key where the measured one is unsure and nothing lies over it, or the admin cleared it", () => {
+    expect(mixedTempoKey(stored({ ...untagged, keyConfidence: 0.05 })).camelot).toBeNull();
+    expect(mixedTempoKey(stored({ bpmSource: "manual-key", key: null, camelotKey: null })).camelot).toBeNull();
+  });
+
+  it("leaves the tempo tag of a tempo-change edit alone", () => {
+    expect(mixedTempoKey(stored({ title: "Song (Transition 120-104)" })).bpm).toBe(85);
   });
 });

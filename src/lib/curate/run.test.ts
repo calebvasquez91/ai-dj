@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { camelotCompatibility } from "@/lib/camelot";
 import { describe, expect, it, vi } from "vitest";
 import { runCuration, MAX_REQUEST_CHARS, type CurateDeps } from "@/lib/curate/run";
@@ -280,11 +279,5 @@ describe("keys reach the playlist order", () => {
     const plain = await runCuration({ request: "R&B" }, deps(library, withoutKeys));
     expect(keyed.kind === "preview" && keyed.preview.tracks.every((t) => t.camelot === keyOf.get(t.id))).toBe(true);
     expect(plain.kind === "preview" && plain.preview.tracks.some((t) => "camelot" in t)).toBe(false);
-  });
-
-  it("the curate route builds its keys with trustedCamelotById, which only reads the analysis key and its confidence (never a file tag's)", () => {
-    const route = readFileSync(new URL("../../app/api/ai/curate/route.ts", import.meta.url), "utf-8").replace(/\r\n/g, "\n");
-    expect(route).toContain("trustedCamelotById(rows)");
-    expect(route).not.toMatch(/tagCamelotKey/);
   });
 });

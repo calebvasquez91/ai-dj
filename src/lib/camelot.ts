@@ -60,20 +60,9 @@ export function camelotCompatibility(a: string | null, b: string | null): number
 /** A detected key below this confidence is not trusted for harmonic decisions (the bar the mixing engine, mashups and sync all use). */
 export const MIN_KEY_CONFIDENCE_FOR_SCORING = 0.15;
 
-/**
- * The Camelot code to use for a song's key when the server curates, or null: only the app's own analysis counts here, and only when it was sure enough. A key read
- * from the file's own tag (Track.tagCamelotKey) is not used by these helpers. The player is different: its mixing does use file tags (lib/fileTagAnalysis.ts).
- */
+/** A key as a Camelot code that is sure enough to mix by, or null. Which of a song's keys to judge is decided in lib/songTempoKey.ts. */
 export function trustedCamelot(camelotKey: string | null | undefined, keyConfidence: number | null | undefined): string | null {
   if (!camelotKey || keyConfidence == null || !(keyConfidence >= MIN_KEY_CONFIDENCE_FOR_SCORING)) return null;
   const code = camelotKey.trim().toUpperCase();
   return /^(?:1[0-2]|[1-9])[AB]$/.test(code) ? code : null;
-}
-
-/**
- * The trusted Camelot key of each song, by id: trustedCamelot on the song's own analysis key and confidence. The input shape has no file-tag key, so a tag key cannot be
- * passed in and used by mistake.
- */
-export function trustedCamelotById(rows: readonly { id: string; camelotKey: string | null; keyConfidence: number | null }[]): Map<string, string | null> {
-  return new Map(rows.map((r) => [r.id, trustedCamelot(r.camelotKey, r.keyConfidence)]));
 }

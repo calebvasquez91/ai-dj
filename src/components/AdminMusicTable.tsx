@@ -110,8 +110,11 @@ function EditableCell({
   );
 }
 
-/** A BPM or key as the player mixes with it: marked when it is the file's own tag, with the app's measurement underneath when that says otherwise. */
-function MixedValue({ value, fromTag, unused = false, measured }: { value: React.ReactNode; fromTag: boolean; unused?: boolean; measured: React.ReactNode }) {
+/** A key with its Camelot code ("A minor · 8A"), or null with neither. */
+const keyText = (key: string | null, camelot: string | null) => [key, camelot].filter(Boolean).join(" · ") || null;
+
+/** A BPM or key as the player mixes with it: marked when it is the file's own tag, with the app's measurement and the file's tag underneath when they say otherwise. */
+function MixedValue({ value, fromTag, unused = false, measured, fileTag }: { value: React.ReactNode; fromTag: boolean; unused?: boolean; measured: React.ReactNode; fileTag: React.ReactNode }) {
   return (
     <>
       {value ?? <span className="text-faint">—</span>}
@@ -124,6 +127,7 @@ function MixedValue({ value, fromTag, unused = false, measured }: { value: React
         </span>
       )}
       {measured != null && <span className="block text-xs text-faint">app measured {measured}</span>}
+      {fileTag != null && <span className="block text-xs text-faint">file tag {fileTag}</span>}
     </>
   );
 }
@@ -463,6 +467,7 @@ export function AdminMusicTable() {
                           fromTag={row.bpmFromTag}
                           unused={row.bpmTagUnused}
                           measured={row.measuredBpm != null ? Math.round(row.measuredBpm * 10) / 10 : null}
+                          fileTag={row.otherTagBpm != null ? Math.round(row.otherTagBpm * 10) / 10 : null}
                         />
                       }
                       onSave={async (text) => (text.trim() === "" ? "Type a BPM from 40 to 300." : saveEdit(row, { bpm: Number(text) }, "BPM"))}
@@ -473,7 +478,14 @@ export function AdminMusicTable() {
                       label={`Key for ${name}`}
                       initial={row.key ?? ""}
                       placeholder="A minor, 8A…"
-                      display={<MixedValue value={row.key ? `${row.key}${row.camelot ? ` · ${row.camelot}` : ""}` : null} fromTag={row.keyFromTag} measured={row.measuredKey} />}
+                      display={
+                        <MixedValue
+                          value={row.key ? keyText(row.key, row.camelot) : null}
+                          fromTag={row.keyFromTag}
+                          measured={keyText(row.measuredKey, row.measuredCamelot)}
+                          fileTag={keyText(row.otherTagKey, row.otherTagCamelot)}
+                        />
+                      }
                       onSave={(text) => saveEdit(row, { key: text.trim() === "" ? null : text }, "key")}
                     />
                   </td>
@@ -493,7 +505,7 @@ export function AdminMusicTable() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-faint">
-          Click any cell to edit it, then press Enter. Red means the song has no {Object.values(MISSING_LABEL).join(", ")} yet. Changes are saved for every account. BPM and key are the ones the player mixes with; &quot;tag&quot; marks one that comes from the file itself, and &quot;tag, not used&quot; the single BPM tag of a tempo-change edit, which the player measures instead. Type a different value to overrule it.
+          Click any cell to edit it, then press Enter. Red means the song has no {Object.values(MISSING_LABEL).join(", ")} yet. Changes are saved for every account. BPM and key are the ones the player mixes with; &quot;tag&quot; marks one that comes from the file itself, and &quot;tag, not used&quot; the single BPM tag of a tempo-change edit, which the player measures instead. Underneath is what the app measured or the file&apos;s tag says, where that differs. Type a different value to overrule it.
         </p>
         {pager}
       </div>

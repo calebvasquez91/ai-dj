@@ -1,7 +1,8 @@
 /**
  * Which tempo and key a song is mixed with, given what its file's tags say, what the app measured and what the admin set by hand. A leaf module (only
- * tempo arithmetic) so the server, the player and the admin's Music catalog all decide it the same way.
+ * tempo and key arithmetic) so the server, the player and the admin's Music catalog all decide it the same way.
  */
+import { trustedCamelot } from "@/lib/camelot";
 import { MIN_TEMPO_CONFIDENCE_FOR_TRUST, sameTempo } from "@/lib/tempoRatio";
 import type { FileTags, HandSet } from "@/types/music";
 
@@ -121,4 +122,18 @@ export function chooseKey(sources: TempoKeySources): KeyChoice | null {
   const tags = sources.fileTags;
   if (!tags?.camelotKey) return null;
   return { key: tags.key ?? null, camelotKey: tags.camelotKey, confidence: FILE_TAG_CONFIDENCE, from: "tag" };
+}
+
+/**
+ * A stored song's tempo and Camelot key as the player mixes with them, for choices made on the server (Create with DJ). The key is null when the one the
+ * player has is not sure enough to mix by.
+ */
+export function mixedTempoKey(song: TempoKeyColumns & { bpmConfidence: number | null; keyConfidence: number | null }): { bpm: number | null; camelot: string | null } {
+  const sources = tempoKeySourcesOf(song);
+  const measured = song.bpm == null ? null : { bpm: song.bpm, bpmConfidence: song.bpmConfidence ?? 0, fallback: false };
+  const key = chooseKey(sources);
+  return {
+    bpm: chooseTempo(measured, sources)?.bpm ?? song.bpm,
+    camelot: key ? trustedCamelot(key.camelotKey, key.confidence) : trustedCamelot(song.camelotKey, song.keyConfidence),
+  };
 }

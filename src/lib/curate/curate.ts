@@ -102,7 +102,7 @@ export interface CurationInputs {
   notes?: string[];
   library: readonly Track[];
   bpmOf: (track: Track) => number | null;
-  /** A track's Camelot key ("8A") when the app's own analysis is sure of it (lib/camelot.ts trustedCamelot), else null. Absent: no key is known, and the order ignores keys. Where both neighbours have one, a compatible key is preferred over a clash, after the energy arc and the tempo. */
+  /** A track's Camelot key ("8A") as the player mixes with it, when that is sure enough (lib/songTempoKey.ts mixedTempoKey), else null. Absent: no key is known, and the order ignores keys. Where both neighbours have one, a compatible key is preferred over a clash, after the energy arc and the tempo. */
   camelotOf?: (track: Track) => string | null;
   /** The loudness (mean waveform level 0-1) of the tracks that were chosen, by id; absent ids are treated as unknown. */
   loudnessOf?: (trackId: string) => number | null;
