@@ -88,6 +88,8 @@ export async function readFileTags(input: ProviderInput): Promise<RawFileTags | 
 
 /** The BPM and key a stored file's own tags carry, as the Track.tagBpm / tagKey / tagCamelotKey columns hold them. */
 export async function readTempoKeyTags(storageKey: string, mimeType: string, timeoutMs = 8_000): Promise<TagValues> {
-  const common = (await parseStored(storageKey, mimeType, timeoutMs))?.common;
-  return tagValuesFrom({ bpm: common?.bpm, key: common?.key });
+  const parsed = await parseStored(storageKey, mimeType, timeoutMs);
+  // Not the same as a file with no tags: the caller has to hear about it.
+  if (!parsed) throw new Error("Couldn't fetch the stored file to read its tags.");
+  return tagValuesFrom({ bpm: parsed.common.bpm, key: parsed.common.key });
 }

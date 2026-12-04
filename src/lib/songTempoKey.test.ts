@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { handSetFields, manualSourceFor, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
+
+const song = (over: Partial<TempoKeyColumns> = {}): TempoKeyColumns => ({
+  title: "Song (Clean)",
+  bpm: 85,
+  key: "C major",
+  camelotKey: "8B",
+  bpmSource: null,
+  tagBpm: 128,
+  tagKey: "A minor",
+  tagCamelotKey: "8A",
+  ...over,
+});
+
+describe("titleNamesTwoTempos", () => {
+  it("recognises the ways DJ pool titles name a tempo change", () => {
+    for (const title of [
+      "Santa Tell Me (Rob Rivera Transition 125-96) (Clean Short Edit)",
+      "Just Might Go (DJ Nasa 130-140 Transition)",
+      "Cero Condiciones (LeXeDIT Acapella Break 114-122)",
+      "Stronger vs Work It (Anthem Kingz 104-102 Wordplay Edit)",
+      "It's Goin Down Like Me (Scooter Segway 84-88 BPM)",
+      "Ayy Ladies vs Titi Me Pregunto (DJ Nasa Segue 103-111)",
+      "Song (Transition 100 to 128)",
+    ])
+      expect(titleNamesTwoTempos(title), title).toBe(true);
+  });
+
+  it("leaves ordinary titles alone", () => {
+    for (const title of ["12 to 12 (Clean)", "Súbelo ID002-24", "Hits 90-100 Club Mix", "Break Up 1999-2000", "Transition (Intro 128)", "Switch 126-126", "Break 24-7"])
+      expect(titleNamesTwoTempos(title), title).toBe(false);
+  });
+});
+
+describe("hand-set markers", () => {
+  it("says which fields each marker covers", () => {
+    expect(handSetFields("manual")).toEqual({ tempo: true, key: true });
+    expect(handSetFields("manual-tempo")).toEqual({ tempo: true, key: false });
+    expect(handSetFields("manual-key")).toEqual({ tempo: false, key: true });
+    for (const source of [null, undefined, "tap", "metadata"]) expect(handSetFields(source)).toEqual({ tempo: false, key: false });
+  });
+
+  it("adds a new hand edit to what was already set by hand", () => {
+    expect(manualSourceFor(null, { tempo: true, key: false })).toBe("manual-tempo");
+    expect(manualSourceFor("tap", { tempo: false, key: true })).toBe("manual-key");
+    expect(manualSourceFor("manual-key", { tempo: true, key: false })).toBe("manual");
+    expect(manualSourceFor("manual", { tempo: false, key: true })).toBe("manual");
+  });
+});
+
+describe("tempoKeySourcesOf", () => {
+  it("is the file's tags for a song nobody edited", () => {
+    expect(tempoKeySourcesOf(song())).toEqual({ fileTags: { bpm: 128, key: "A minor", camelotKey: "8A" } });
+    expect(tempoKeySourcesOf(song({ tagBpm: null, tagKey: null, tagCamelotKey: null }))).toEqual({});
+  });
+
+  it("replaces only the field set by hand, and keeps the other field's tag", () => {
+    expect(tempoKeySourcesOf(song({ bpmSource: "manual-key" }))).toEqual({ fileTags: { bpm: 128 }, handSet: { key: "C major", camelotKey: "8B" } });
+    expect(tempoKeySourcesOf(song({ bpmSource: "manual-tempo" }))).toEqual({ fileTags: { key: "A minor", camelotKey: "8A" }, handSet: { bpm: 85 } });
+    expect(tempoKeySourcesOf(song({ bpmSource: "manual", key: null, camelotKey: null }))).toEqual({ handSet: { bpm: 85, key: null, camelotKey: null } });
+  });
+
+  it("drops the tempo tag of a tempo-change edit, but not its key, nor a tempo set by hand", () => {
+    const title = "Big Santa (DJ Nasa 120-104 Transition)";
+    expect(tempoKeySourcesOf(song({ title }))).toEqual({ fileTags: { key: "A minor", camelotKey: "8A" } });
+    expect(tempoKeySourcesOf(song({ title, bpmSource: "manual-tempo" })).handSet).toEqual({ bpm: 85 });
+  });
+});

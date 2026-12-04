@@ -3,6 +3,7 @@
 // they were `void fetch(...)` calls that never looked at the response.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "./store";
+import { fallbackAnalysis } from "./audio-analysis-core";
 import type { Track } from "@/types/music";
 
 function makeTrack(id: string): Track {
@@ -183,6 +184,29 @@ describe("optimistic track-curation mutations", () => {
     useStore.getState().setTrackPlayPreference("a", "must");
     await vi.waitFor(() => expect(useStore.getState().syncError).toMatch(/connection/i));
     expect(useStore.getState().localLibrary[0].playPreference).toBeUndefined();
+  });
+});
+
+describe("saving an analysis", () => {
+  const sent = (f: ReturnType<typeof stubFetchStatus>) => JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body)).analysis;
+
+  it("keeps the stand-in of a failed analysis to this session", async () => {
+    const f = stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [{ ...makeTrack("a"), fileTags: { bpm: 100 } }] });
+    useStore.getState().setTrackAnalysis("a", fallbackAnalysis());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f).not.toHaveBeenCalled();
+    expect(useStore.getState().trackAnalysis.a).toMatchObject({ bpm: 100, fallback: true });
+  });
+
+  it("saves the measurement as it was made, and mixes with the tag over it", async () => {
+    const f = stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [{ ...makeTrack("a"), fileTags: { bpm: 100 } }] });
+    useStore.getState().setTrackAnalysis("a", { ...fallbackAnalysis(), bpm: 77, bpmConfidence: 0.8, waveformPeaks: [1], fallback: false });
+    await vi.waitFor(() => expect(f).toHaveBeenCalled());
+    expect(sent(f)).toMatchObject({ bpm: 77, bpmConfidence: 0.8 });
+    expect(sent(f)).not.toHaveProperty("measured");
+    expect(useStore.getState().trackAnalysis.a.bpm).toBe(100);
   });
 });
 

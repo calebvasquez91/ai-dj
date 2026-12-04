@@ -4,6 +4,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { PITCH_CLASSES, camelotForKey, camelotRank } from "@/lib/camelot";
 import { cleanTags, cleanText, MAX_TEXT_LENGTH } from "@/lib/apiValidation";
+import { chooseKey, chooseTempo, tempoKeySourcesOf, type TempoKeyColumns } from "@/lib/songTempoKey";
 
 export const PAGE_SIZES = [25, 50, 100, 250] as const;
 export const DEFAULT_PAGE_SIZE = 50;
@@ -74,8 +75,8 @@ export const missingAnyWhere: Prisma.TrackWhereInput = { OR: [missingArtistWhere
 
 /**
  * The database filter for the search box. Every word has to match something about the song (so "daddy yankee 95" narrows rather than widens):
- * its artist, name, genre or subgenre, a tag, its key, or, for a number, its BPM to within half a beat. BPM and key are matched as the table shows them:
- * the app's own measurement, or the file's tag for a song it has not measured yet.
+ * its artist, name, genre or subgenre, a tag, its key, or, for a number, its BPM to within half a beat. A BPM or key matches whether it is the file's tag
+ * or the app's own (the table can show either, and the other underneath).
  */
 export function musicWhere(q: string, missing: boolean): Prisma.TrackWhereInput {
   const words = q.split(/\s+/).filter(Boolean).slice(0, MAX_SEARCH_WORDS);
@@ -85,16 +86,16 @@ export function musicWhere(q: string, missing: boolean): Prisma.TrackWhereInput 
       { artist: { contains: word, mode: insensitive } },
       { title: { contains: word, mode: insensitive } },
       { key: { contains: word, mode: insensitive } },
-      { AND: [{ key: null }, { tagKey: { contains: word, mode: insensitive } }] },
+      { tagKey: { contains: word, mode: insensitive } },
       { camelotKey: { equals: word, mode: insensitive } },
-      { AND: [{ camelotKey: null }, { tagCamelotKey: { equals: word, mode: insensitive } }] },
+      { tagCamelotKey: { equals: word, mode: insensitive } },
       { genreInfo: { is: { OR: [{ genre: { contains: word, mode: insensitive } }, { subgenresJson: { contains: word, mode: insensitive } }] } } },
     ];
     // Tags are stored as JSON text (["halloween","spooky"]), so a word holding the JSON's own punctuation would match every tagged song: leave tags out for it.
     if (!JSON_PUNCTUATION.test(word)) options.push({ tagsJson: { contains: word, mode: insensitive } });
     if (Number.isFinite(n) && n >= MIN_BPM && n <= MAX_BPM) {
       const near = { gte: n - 0.5, lte: n + 0.5 };
-      options.push({ bpm: near }, { AND: [{ bpm: null }, { tagBpm: near }] });
+      options.push({ bpm: near }, { tagBpm: near });
     }
     return { OR: options };
   });
@@ -116,7 +117,7 @@ export function musicOrderBy(sort: SortKey, dir: SortDir): Prisma.TrackOrderByWi
       return [{ playEvents: { _count: dir } }, { artist: "asc" }, tie];
     case "bpm":
     case "key":
-      // A BPM or key shown from the file's tag when the app has not measured one cannot be ordered with the measured one by the database, and the wheel
+      // The BPM and key shown are chosen per song from the tag, the measurement and any hand edit, which the database cannot order by, and the wheel
       // order (…2A, 3A … 10A) is not text order, so the route sorts these two itself (`orderByTempo`, `orderByCamelot`).
       return [{ artist: "asc" }, tie];
     case "added":
@@ -129,18 +130,23 @@ export function sortsInMemory(sort: SortKey): boolean {
   return sort === "bpm" || sort === "key";
 }
 
-/** The tempo the table shows for a song: the app's own measurement, else the file tag's. */
-export function shownBpm(song: { bpm: number | null; tagBpm: number | null }): number | null {
-  return song.bpm ?? song.tagBpm;
+/** What deciding a song's shown tempo and key needs from its row. */
+export type TempoKeyRow = TempoKeyColumns & { bpmConfidence: number | null };
+
+/** The tempo the table shows for a song: the one the player mixes with (lib/songTempoKey.ts), else whatever is on file. */
+export function shownBpm(song: TempoKeyRow): number | null {
+  const measured = song.bpm == null ? null : { bpm: song.bpm, bpmConfidence: song.bpmConfidence ?? 0, fallback: false };
+  return chooseTempo(measured, tempoKeySourcesOf(song))?.bpm ?? song.bpm ?? song.tagBpm;
 }
 
-/** The Camelot code the table shows for a song: the app's own, else the file tag's. */
-export function shownCamelot(song: { camelotKey: string | null; tagCamelotKey: string | null }): string | null {
-  return song.camelotKey ?? song.tagCamelotKey;
+/** The Camelot code the table shows for a song: the one the player mixes with, else whatever is on file. */
+export function shownCamelot(song: TempoKeyRow): string | null {
+  const chosen = chooseKey(tempoKeySourcesOf(song));
+  return chosen ? chosen.camelotKey : song.camelotKey ?? song.tagCamelotKey;
 }
 
 /** Puts rows in tempo order by the BPM the table shows, songs with none last whichever way it runs; ties keep their incoming order (artist, then id). */
-export function orderByTempo<T extends { bpm: number | null; tagBpm: number | null }>(rows: readonly T[], dir: SortDir): T[] {
+export function orderByTempo<T extends TempoKeyRow>(rows: readonly T[], dir: SortDir): T[] {
   const sign = dir === "desc" ? -1 : 1;
   return rows
     .map((row, index) => ({ row, index, bpm: shownBpm(row) }))
@@ -169,6 +175,8 @@ export const MUSIC_SELECT = {
   artist: true,
   title: true,
   bpm: true,
+  bpmConfidence: true,
+  bpmSource: true,
   key: true,
   camelotKey: true,
   tagBpm: true,
@@ -193,15 +201,19 @@ export type MusicRow = {
   /** "auto" | "needs-review" | "confirmed" for a classified song, null when it has no classification yet. */
   genreStatus: string | null;
   plays: number;
-  /** True once the app has analysed the song (it has a tempo); only then do a BPM and key mean anything to the app, so only then are they editable. */
+  /** True once the app has a tempo of its own for the song. */
   analysed: boolean;
-  /** The BPM shown: the app's own measurement, or (for a song it has not measured yet) the file's tag. */
+  /** The BPM shown: the one the player mixes with. */
   bpm: number | null;
-  /** True when `bpm` is the file's tag, not a measurement (such a BPM cannot be edited here: the app measures its own the first time the song plays). */
+  /** True when `bpm` is the file's tag. */
   bpmFromTag: boolean;
+  /** The app's own measurement, when it differs from the BPM shown. */
+  measuredBpm: number | null;
   key: string | null;
   camelot: string | null;
   keyFromTag: boolean;
+  /** The app's own key, when it differs from the one shown. */
+  measuredKey: string | null;
   tags: string[];
   durationSec: number;
   addedAt: string;
@@ -220,6 +232,14 @@ function parseStringArray(json: string | null | undefined): string[] {
 
 export function toMusicRow(song: MusicSongRow): MusicRow {
   const genre = song.genreInfo?.genre?.trim() || null;
+  const sources = tempoKeySourcesOf(song);
+  const bpm = shownBpm(song);
+  const handBpm = sources.handSet?.bpm != null;
+  // From the tag: the player's choice is the tag, or the tag is all there is.
+  const bpmFromTag = !handBpm && bpm != null && bpm === song.tagBpm && bpm !== song.bpm;
+  const chosenKey = chooseKey(sources);
+  const key = chosenKey ? chosenKey.key : song.key ?? song.tagKey;
+  const keyFromTag = chosenKey ? chosenKey.from === "tag" : song.key == null && song.tagKey != null;
   return {
     id: song.id,
     artist: song.artist,
@@ -229,11 +249,13 @@ export function toMusicRow(song: MusicSongRow): MusicRow {
     genreStatus: song.genreInfo?.status ?? null,
     plays: song._count.playEvents,
     analysed: song.bpm != null,
-    bpm: shownBpm(song),
-    bpmFromTag: song.bpm == null && song.tagBpm != null,
-    key: song.key ?? song.tagKey,
+    bpm,
+    bpmFromTag,
+    measuredBpm: song.bpm != null && bpm != null && Math.abs(song.bpm - bpm) >= 0.05 ? song.bpm : null,
+    key,
     camelot: shownCamelot(song),
-    keyFromTag: song.key == null && song.tagKey != null,
+    keyFromTag,
+    measuredKey: song.key != null && song.key !== key ? song.key : null,
     tags: parseStringArray(song.tagsJson),
     durationSec: song.durationSec,
     addedAt: song.createdAt.toISOString(),
@@ -284,16 +306,10 @@ export type MusicEdit = {
   tagsJson?: string | null;
 };
 
-/**
- * True when the edit changes the song's tempo or key. Those two belong to the app's analysis of the song (the beat grid, the mixing and the
- * harmonic matching all read them), so the route only accepts them for a song that has been analysed, and marks the song's tempo as set by hand.
- */
+/** True when the edit changes the song's tempo or key: the route then marks that field as set by hand (lib/songTempoKey.ts). */
 export function editsTempoOrKey(data: MusicEdit): boolean {
   return data.bpm !== undefined || data.key !== undefined;
 }
-
-/** The marker stored in Track.bpmSource when the admin set the tempo or key: the app's own re-analysis must then leave both alone. */
-export const MANUAL_BPM_SOURCE = "manual";
 
 export type MusicEditResult = { ok: true; data: MusicEdit } | { ok: false; error: string };
 

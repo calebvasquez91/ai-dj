@@ -1,39 +1,81 @@
 /**
- * The BPM and key from a song's own file tags, laid over the app's measurement of it for playback. The database keeps the two apart (Track.tagBpm /
- * tagKey / tagCamelotKey beside bpm / key / camelotKey) and only measurements are ever written to the latter; the overlay happens in the browser,
- * where the mixing reads store.trackAnalysis. Everything else in an analysis (beat anchor, waveform, drops) stays as measured.
+ * A song's file tags (and anything the admin set by hand), laid over the app's measurement of it for playback. The database keeps tags and measurements
+ * apart (Track.tagBpm / tagKey / tagCamelotKey beside bpm / key / camelotKey) and the player never saves a tag as a measurement: the overlay happens in
+ * the browser, where the mixing reads store.trackAnalysis. Which value wins is decided in lib/songTempoKey.ts. Everything else in an analysis (beat
+ * anchor, waveform, drops) stays as measured.
  */
-import type { TrackAnalysis } from "@/lib/audio-analysis-core";
+import { fallbackAnalysis, type TrackAnalysis } from "@/lib/audio-analysis-core";
+import { chooseKey, chooseTempo, type TempoKeySources, type TempoReadingLike } from "@/lib/songTempoKey";
 import { sameTempo } from "@/lib/tempoRatio";
-import type { FileTags, Track } from "@/types/music";
+import type { Track } from "@/types/music";
 
-/** How far a tagged tempo or key is trusted: above every bar the mixing sets, short of certainty. */
-export const FILE_TAG_CONFIDENCE = 0.9;
+/** The tempo as the app measured it, under whatever has been laid over it. */
+export function measuredTempoOf(analysis: TrackAnalysis): TempoReadingLike {
+  return analysis.measured ?? { bpm: analysis.bpm, bpmConfidence: analysis.bpmConfidence, fallback: analysis.fallback };
+}
 
-/** The analysis the mixing should use for a song with these tags. Returns the analysis itself when there is nothing to lay over it. Safe to apply twice. */
-export function withFileTags(analysis: TrackAnalysis, tags: FileTags | undefined): TrackAnalysis {
-  if (!tags || (tags.bpm == null && !tags.camelotKey)) return analysis;
+/** True for the stand-in an analysis that failed leaves behind (fallbackAnalysis): nothing in it was measured, its beat anchor included. */
+export function isPlaceholderAnalysis(analysis: TrackAnalysis): boolean {
+  return measuredTempoOf(analysis).bpmConfidence === 0 && analysis.waveformPeaks.length === 0 && analysis.beatGridOffsetSec === 0;
+}
+
+/** The analysis the mixing should use for a song. Returns the analysis itself when there is nothing to lay over it. Safe to apply twice. */
+export function withFileTags(analysis: TrackAnalysis, sources: TempoKeySources | undefined): TrackAnalysis {
+  if (!sources) return analysis;
+  const measured = measuredTempoOf(analysis);
+  const tempo = chooseTempo(measured, sources);
+  const key = chooseKey(sources);
+  if (!tempo && !key) return analysis;
   const out: TrackAnalysis = { ...analysis };
-  if (tags.bpm != null) {
-    out.bpm = tags.bpm;
-    out.bpmConfidence = FILE_TAG_CONFIDENCE;
-    out.fallback = false;
-    // A beat map tracked at some other tempo would contradict the tag: better none than a wrong one.
-    if (out.songMap && !sameTempo(out.songMap.bpm, tags.bpm)) out.songMap = null;
+  if (tempo) {
+    out.measured = measured;
+    out.bpm = tempo.bpm;
+    // A known tempo does not make up a beat grid: after a failed analysis nothing may line beats up by it. The beat features refuse a `fallback`
+    // analysis; the tempo sync and Song Sync judge by confidence, so that stays at nothing too.
+    out.fallback = isPlaceholderAnalysis(analysis);
+    out.bpmConfidence = out.fallback ? 0 : tempo.confidence;
+    // A beat map tracked at some other tempo would contradict it: better none than a wrong one.
+    if (out.songMap && !sameTempo(out.songMap.bpm, tempo.bpm)) out.songMap = null;
   }
-  if (tags.camelotKey) {
-    out.camelotKey = tags.camelotKey;
-    out.key = tags.key ?? null;
-    out.keyConfidence = FILE_TAG_CONFIDENCE;
+  if (key) {
+    out.key = key.key;
+    out.camelotKey = key.camelotKey;
+    out.keyConfidence = key.confidence;
   }
   return out;
 }
 
-/** The file tags of a song, looked up by id in whichever of these lists holds it. */
-export function fileTagsById(trackId: string, ...lists: readonly (readonly (Track | null | undefined)[])[]): FileTags | undefined {
+/** The tempo a song's beats should be tracked at, when it is known without measuring. */
+export function pinnedTempo(song: TempoKeySources): number | undefined {
+  return song.handSet?.bpm ?? song.fileTags?.bpm;
+}
+
+/**
+ * What the song pickers (shuffle, radio, the AI DJ) know about a song: its analysis, or for a song that has none yet, its tags alone. The stand-in is
+ * marked `fallback` (no beat grid, no waveform) and is never stored, so the song is still analysed when its turn comes.
+ */
+export function selectionAnalysis(track: Track, analyses: Record<string, TrackAnalysis>): TrackAnalysis | null {
+  const analysed = analyses[track.id];
+  if (analysed) return analysed;
+  const tempo = chooseTempo(null, track);
+  const key = chooseKey(track);
+  if (!tempo && !key?.camelotKey) return null;
+  return {
+    ...fallbackAnalysis(),
+    // 0, not the neutral 120: an unknown tempo must not read as a match with another song at 120.
+    bpm: tempo?.bpm ?? 0,
+    bpmConfidence: tempo?.confidence ?? 0,
+    key: key?.key ?? null,
+    camelotKey: key?.camelotKey ?? null,
+    keyConfidence: key?.confidence ?? 0,
+  };
+}
+
+/** A song, looked up by id in these lists in order: the first copy found is the one believed. */
+export function findSong(trackId: string, ...lists: readonly (readonly (Track | null | undefined)[])[]): Track | undefined {
   for (const list of lists) {
     const found = list.find((t) => t?.id === trackId);
-    if (found?.fileTags) return found.fileTags;
+    if (found) return found;
   }
   return undefined;
 }

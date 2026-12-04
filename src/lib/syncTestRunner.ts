@@ -13,6 +13,7 @@
 
 import { analyzeTrackFromUrl, fallbackAnalysis } from "@/lib/audio-analysis";
 import { tempoChanged } from "@/lib/analysisJobs";
+import { measuredTempoOf, pinnedTempo } from "@/lib/fileTagAnalysis";
 import { SYNC_TEST_ENABLED } from "@/lib/featureFlags";
 import { useStore } from "@/lib/store";
 import { buildSyncReport } from "@/lib/syncEngine";
@@ -380,17 +381,17 @@ export async function startSyncTest(): Promise<void> {
 
 async function reanalyzeTrack(track: LocalTrack): Promise<string> {
   const store = useStore.getState();
-  const saved = store.trackAnalysis[track.id];
+  const analysis = store.trackAnalysis[track.id];
+  const saved = analysis ? measuredTempoOf(analysis) : null;
   const before = saved ? `${saved.bpm.toFixed(1)} BPM at ${saved.bpmConfidence.toFixed(2)}` : "nothing saved";
   try {
-    const tagged = track.fileTags?.bpm;
-    const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl, { taggedBpm: tagged }), REANALYSIS_TIMEOUT_MS, "Re-analysis");
+    const pinned = pinnedTempo(track);
+    const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl, { taggedBpm: pinned }), REANALYSIS_TIMEOUT_MS, "Re-analysis");
     const after = `${fresh.bpm.toFixed(1)} BPM at ${fresh.bpmConfidence.toFixed(2)}`;
-    if (tagged != null) {
-      store.setTrackSongMap(track.id, fresh.songMap ?? null);
-      return `Re-read ${track.title}: its tempo comes from the file's tag (${tagged} BPM), so only the beats were tracked again.`;
+    if (fresh.fallback) {
+      if (pinned != null) store.setTrackSongMap(track.id, fresh.songMap ?? null);
+      return `Re-read ${track.title}: it fell back to the neutral tempo again (${after}); kept what was saved (${before}).`;
     }
-    if (fresh.fallback) return `Re-read ${track.title}: it fell back to the neutral tempo again (${after}); kept what was saved (${before}).`;
     if (!saved || tempoChanged(saved, fresh) || fresh.bpmConfidence > saved.bpmConfidence) {
       store.setTrackAnalysis(track.id, fresh);
       return `Re-read ${track.title}: ${before} to ${after}, saved.`;

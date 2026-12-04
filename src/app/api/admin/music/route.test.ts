@@ -77,11 +77,11 @@ describe("GET /api/admin/music", () => {
     const body = await (await get("sort=key&dir=asc&pageSize=25")).json();
     expect(body.rows.map((r: { id: string }) => r.id)).toEqual(["d", "b", "a", "e", "c"]);
     // The first read is every match (the columns the order needs); the second is the page.
-    expect(mocks.findMany.mock.calls[0][0].select).toEqual({ id: true, bpm: true, tagBpm: true, camelotKey: true, tagCamelotKey: true });
+    expect(mocks.findMany.mock.calls[0][0].select).toEqual({ id: true, title: true, bpm: true, bpmConfidence: true, bpmSource: true, key: true, camelotKey: true, tagBpm: true, tagKey: true, tagCamelotKey: true });
     expect(mocks.findMany.mock.calls[1][0].where).toEqual({ id: { in: ["d", "b", "a", "e", "c"] } });
   });
 
-  it("sorts by key using the file's tag key for a song with no measured key", async () => {
+  it("sorts by key using the key the player mixes with: the file's tag over the measured one", async () => {
     mocks.count.mockResolvedValue(3);
     const rows = [
       { id: "m", bpm: 100, tagBpm: null, camelotKey: "9A", tagCamelotKey: "1A" },
@@ -90,16 +90,16 @@ describe("GET /api/admin/music", () => {
     ];
     mocks.findMany.mockResolvedValueOnce(rows).mockImplementationOnce(async (args: { where: { id: { in: string[] } } }) => args.where.id.in.map((id) => song(id)));
     const body = await (await get("sort=key&dir=asc")).json();
-    expect(body.rows.map((r: { id: string }) => r.id)).toEqual(["t", "m", "n"]);
+    expect(body.rows.map((r: { id: string }) => r.id)).toEqual(["m", "t", "n"]);
   });
 
   it("sorts by BPM using the file's tag BPM for a song the app has not measured, songs with none last", async () => {
     mocks.count.mockResolvedValue(4);
     const rows = [
-      { id: "a", bpm: null, tagBpm: null, camelotKey: null, tagCamelotKey: null },
-      { id: "b", bpm: null, tagBpm: 128, camelotKey: null, tagCamelotKey: null },
-      { id: "c", bpm: 95, tagBpm: 140, camelotKey: null, tagCamelotKey: null },
-      { id: "d", bpm: null, tagBpm: 100, camelotKey: null, tagCamelotKey: null },
+      { id: "a", title: "A", bpm: null, tagBpm: null, camelotKey: null, tagCamelotKey: null },
+      { id: "b", title: "B", bpm: null, tagBpm: 128, camelotKey: null, tagCamelotKey: null },
+      { id: "c", title: "C", bpm: 95, tagBpm: null, camelotKey: null, tagCamelotKey: null },
+      { id: "d", title: "D", bpm: null, tagBpm: 100, camelotKey: null, tagCamelotKey: null },
     ];
     mocks.findMany.mockResolvedValueOnce(rows).mockImplementationOnce(async (args: { where: { id: { in: string[] } } }) => args.where.id.in.map((id) => song(id)));
     const asc = await (await get("sort=bpm&dir=asc")).json();

@@ -121,8 +121,21 @@ describe("the file's own tags", () => {
     expect(toTrackApiResponse(makePrismaTrack()).fileTags).toBeUndefined();
   });
 
-  it("leaves them out of a song the admin set by hand", () => {
-    expect(toTrackApiResponse(makePrismaTrack({ ...tagged, bpm: 120, bpmSource: "manual" })).fileTags).toBeUndefined();
-    expect(toTrackSummary(makePrismaTrack({ ...tagged, bpm: 120, bpmSource: "manual" })).fileTags).toBeUndefined();
+  it("sends what the admin set by hand in place of the tag, for that field", () => {
+    for (const res of [toTrackApiResponse(makePrismaTrack({ ...tagged, bpm: 120, bpmSource: "manual-tempo" })), toTrackSummary(makePrismaTrack({ ...tagged, bpm: 120, bpmSource: "manual-tempo" }))]) {
+      expect(res.handSet).toEqual({ bpm: 120 });
+      expect(res.fileTags).toEqual({ key: "G# minor", camelotKey: "1A" });
+    }
+  });
+
+  it("sends no tempo tag for a tempo-change edit", () => {
+    expect(toTrackApiResponse(makePrismaTrack({ ...tagged, title: "Song (Transition 125-96)" })).fileTags).toEqual({ key: "G# minor", camelotKey: "1A" });
+  });
+
+  it("does not call a song analysed because its tempo was set by hand before anybody played it", () => {
+    const res = toTrackApiResponse(makePrismaTrack({ bpm: 120, bpmSource: "manual-tempo" }));
+    expect(res.analysis).toBeNull();
+    expect(res.handSet).toEqual({ bpm: 120 });
+    expect(toTrackApiResponse(makePrismaTrack({ bpm: 120, bpmSource: "manual-tempo", waveformPeaksJson: "[0.5]" })).analysis?.bpm).toBe(120);
   });
 });

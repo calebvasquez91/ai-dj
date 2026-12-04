@@ -194,6 +194,21 @@ describe("PATCH /api/tracks/[id]: what is shared and what is each person's own",
     }
   });
 
+  it("protects only the field that was set by hand", async () => {
+    mocks.user = "u-admin";
+    for (const [bpmSource, locked, open] of [
+      ["manual-tempo", ["bpm", "bpmConfidence"], ["key", "camelotKey"]],
+      ["manual-key", ["key", "keyConfidence", "camelotKey"], ["bpm", "bpmConfidence"]],
+    ] as const) {
+      mocks.update.mockClear();
+      mocks.findUnique.mockResolvedValue({ ...song, bpm: 128, key: "A minor", camelotKey: "8A", bpmSource });
+      await PATCH(patch({ bpmSource: "tap", analysis: { bpm: 64, bpmConfidence: 0.2, key: "C major", keyConfidence: 0.3, camelotKey: "8B" } }), ctx);
+      const data = mocks.update.mock.calls[0][0].data;
+      for (const column of [...locked, "bpmSource"]) expect(data, bpmSource + ": " + column).not.toHaveProperty(column);
+      for (const column of open) expect(data, bpmSource + ": " + column).toHaveProperty(column);
+    }
+  });
+
   it("refuses tags from anyone but the admin (they decide what is in Spooky Music for everybody)", async () => {
     const res = await PATCH(patch({ tags: ["halloween"] }), ctx);
     expect(res.status).toBe(403);

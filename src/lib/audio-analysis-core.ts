@@ -43,6 +43,8 @@ export interface TrackAnalysis {
   buildDropPairs: { buildAtSec: number; dropAtSec: number }[];
   waveformPeaks: number[]; // compact 0-1 normalized peak array for waveform display
   fallback: boolean; // true if this used the neutral-BPM fallback path
+  /** The tempo as measured, kept when another one (a file tag or a hand-set value) has been laid over it for playback (lib/fileTagAnalysis.ts). Never saved. */
+  measured?: { bpm: number; bpmConfidence: number; fallback: boolean };
   /** Per-beat grid with downbeats, 8/16/32-bar phrase boundaries and coarse sections (src/lib/song-map.ts). Absent on the WASM fast path, on analyses loaded from older cache entries, and when no steady tempo could be found — callers must treat it as optional and fall back to bpm + beatGridOffsetSec. */
   songMap?: SongMap | null;
 }

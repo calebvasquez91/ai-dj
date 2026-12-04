@@ -6,7 +6,7 @@ import type { Track } from "@/types/music";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { SerializedLyricalFingerprint } from "@/lib/lyrics";
 import { getStorageBackend } from "@/lib/storage";
-import { MANUAL_BPM_SOURCE } from "@/lib/adminMusic";
+import { handSetFields, tempoKeySourcesOf } from "@/lib/songTempoKey";
 
 export type TrackApiResponse = Track & {
   analysis: TrackAnalysis | null;
@@ -32,22 +32,12 @@ function parseHotCues(json: string | null | undefined): Track["hotCueOverrides"]
   return json ? JSON.parse(json) : undefined;
 }
 
-/**
- * The song's file tags as the client gets them, kept apart from `analysis` (the app's own measurement) so that nothing sends them back as one.
- * None for a song the admin set by hand: that beats the file.
- */
-function fileTagsOf(track: Pick<PrismaTrack, "bpmSource" | "tagBpm" | "tagKey" | "tagCamelotKey">): Track["fileTags"] {
-  if (track.bpmSource === MANUAL_BPM_SOURCE) return undefined;
-  const tags = {
-    ...(track.tagBpm != null ? { bpm: track.tagBpm } : {}),
-    ...(track.tagCamelotKey ? { key: track.tagKey ?? undefined, camelotKey: track.tagCamelotKey } : {}),
-  };
-  return Object.keys(tags).length > 0 ? tags : undefined;
-}
-
 export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData): TrackApiResponse {
+  // A tempo set by hand on a song nobody has played yet is not an analysis: the player still has to measure everything else (the hand-set value
+  // reaches it in handSet).
+  const neverMeasured = track.source === "local" && handSetFields(track.bpmSource).tempo && !track.waveformPeaksJson;
   const analysis: TrackAnalysis | null =
-    track.bpm == null
+    track.bpm == null || neverMeasured
       ? null
       : {
           bpm: track.bpm,
@@ -78,7 +68,7 @@ export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData)
     playPreference: isPlayPreference(userData?.playPreference) ? userData?.playPreference : undefined,
     hotCueOverrides: parseHotCues(userData?.hotCueOverridesJson),
     tags: track.tagsJson ? JSON.parse(track.tagsJson) : undefined,
-    fileTags: fileTagsOf(track),
+    ...tempoKeySourcesOf(track),
     analysis,
     lyricalFingerprint,
   };
@@ -123,7 +113,7 @@ export function toTrackSummary(track: PlaylistTrackRow, userData?: UserTrackData
     playPreference: isPlayPreference(userData?.playPreference) ? userData?.playPreference : undefined,
     hotCueOverrides: parseHotCues(userData?.hotCueOverridesJson),
     tags: track.tagsJson ? JSON.parse(track.tagsJson) : undefined,
-    fileTags: fileTagsOf(track),
+    ...tempoKeySourcesOf(track),
   };
   if (track.source === "youtube") {
     const bpmSource = track.bpmSource === "metadata" || track.bpmSource === "tap" ? track.bpmSource : undefined;

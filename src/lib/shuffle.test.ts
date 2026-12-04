@@ -15,6 +15,21 @@ function makeTrack(id: string, playPreference?: Track["playPreference"]): Track 
   };
 }
 
+describe("songs nobody has played yet", () => {
+  it("are ordered by their tags: the one at the playing song's tempo and key is picked far more often", () => {
+    const tagged = (id: string, bpm: number, camelotKey: string): Track => ({ ...makeTrack(id), fileTags: { bpm, camelotKey } });
+    const anchor = tagged("anchor", 100, "8A");
+    const pool = [anchor, tagged("match", 100, "8A"), tagged("far", 135, "2B"), tagged("far2", 137, "3B"), tagged("far3", 139, "4B"), tagged("far4", 141, "5B"), tagged("far5", 70, "1B")];
+    let first = 0;
+    for (let i = 0; i < 200; i++) {
+      const { batch } = extendShuffleQueue({ pool, unplayedIds: pool.slice(1).map((t) => t.id) }, anchor, new Set(["anchor"]), {}, {});
+      if (batch[0].id === "match") first++;
+    }
+    // Picked at random it would lead about 1 time in 6.
+    expect(first).toBeGreaterThan(60);
+  });
+});
+
 describe("buildShuffleSessionPool", () => {
   it("excludes do-not-play tracks entirely", () => {
     const tracks = [makeTrack("a"), makeTrack("b", "do-not"), makeTrack("c")];

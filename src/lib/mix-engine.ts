@@ -7,7 +7,7 @@ import { snapToBeatGrid } from "@/lib/beat-grid";
 import { alignEntryToBar, songMapMatchesBpm } from "@/lib/phrase-align";
 import { estimateStructuralCues } from "@/lib/structural-estimate";
 import { TRANSITION_FX_ENABLED } from "@/lib/transitionFx";
-import { bestTempoRatio } from "@/lib/tempoRatio";
+import { bestTempoRatio, MIN_TEMPO_CONFIDENCE_FOR_TRUST } from "@/lib/tempoRatio";
 import { camelotCompatibility, MIN_KEY_CONFIDENCE_FOR_SCORING } from "@/lib/camelot";
 import { GENRE_TRANSITIONS_ENABLED } from "@/lib/featureFlags";
 import { adjustPlanArgsForGenrePlan, planMatchesPair, type PairGenrePlan } from "@/lib/genrePlanApply";
@@ -39,16 +39,7 @@ export const TRACK_FADE_OUT_SEC = 2.5;
 /** How close (fractional, after best-octave adjustment) two BPMs need to be to tempo-sync, roughly a real turntable's pitch-fader range. */
 export const TEMPO_SYNC_MAX_DELTA = 0.08;
 
-/**
- * How confident the tempo estimate needs to be before we bet a
- * precision-dependent technique (a blend, an EQ mix, a tempo ramp) on it.
- * This is stricter than audio-analysis's own MIN_TEMPO_CONFIDENCE (0.15,
- * which only decides "is this real data or the 120 BPM fallback") —
- * two tracks that *both* fell back to that same neutral 120 would
- * otherwise read as a perfect bpmDelta-of-0 tempo match and get blended,
- * even though nothing about their real tempos is actually known.
- */
-export const MIN_TEMPO_CONFIDENCE_FOR_TRUST = 0.35;
+export { MIN_TEMPO_CONFIDENCE_FOR_TRUST };
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

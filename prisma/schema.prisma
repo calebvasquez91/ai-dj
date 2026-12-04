@@ -52,8 +52,9 @@ model Track {
   bpm               Float?
   bpmConfidence     Float?
   // How a YouTube track's bpm was determined — "metadata" (Deezer lookup)
-  // or "tap" (manual tap-tempo); null/unused for local tracks, whose bpm
-  // always comes from real per-sample analysis.
+  // or "tap" (manual tap-tempo). For any track, "manual" / "manual-tempo" /
+  // "manual-key" mark what the admin set by hand (src/lib/songTempoKey.ts).
+  // Otherwise null: the bpm comes from real per-sample analysis.
   bpmSource         String?
   beatGridOffsetSec Float?
   energyOnsetSec    Float?
@@ -88,8 +89,8 @@ model Track {
 
   // The BPM and key the song's own file tags carry (ID3 TBPM / TKEY), read when the song is uploaded (prisma/tag-bpm-key.sql). Kept apart from
   // bpm / key / camelotKey above, which are the app's own analysis: a song with a bpm counts as analysed, and a tag BPM must not make a never-played
-  // song look analysed. Shown in the admin's Music catalog and searched; the player mixes with them in place of its measurement
-  // (src/lib/fileTagAnalysis.ts) unless the admin set the song by hand. null means the file has no usable tag.
+  // song look analysed. Shown in the admin's Music catalog and searched; the player mixes with them over its measurement
+  // (src/lib/songTempoKey.ts), except a field the admin set by hand. null means the file has no usable tag.
   tagBpm        Float?
   tagKey        String?
   tagCamelotKey String?

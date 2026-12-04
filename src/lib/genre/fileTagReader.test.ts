@@ -4,8 +4,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 let dir = "";
+let backend = "local";
 vi.mock("@/lib/storage", () => ({
-  getStorageBackend: () => "local",
+  getStorageBackend: () => backend,
   localFilePath: (key: string) => path.join(dir, key),
 }));
 
@@ -87,6 +88,17 @@ describe("readFileTags on a stored upload", () => {
 });
 
 describe("readTempoKeyTags on a stored upload", () => {
+  it("fails out loud when a stored blob cannot be fetched, which is not the same as having no tags", async () => {
+    backend = "blob";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    try {
+      await expect(readTempoKeyTags("https://x.public.blob.vercel-storage.com/gone.mp3", "audio/mpeg")).rejects.toThrow("Couldn't fetch");
+    } finally {
+      backend = "local";
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reads the BPM and key a file's tags carry, and nulls when it has none", async () => {
     const body = Buffer.concat([text("TIT2", "Song"), text("TBPM", "125"), text("TKEY", "Am")]);
     const audio = Buffer.concat(Array.from({ length: 12 }, () => Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(413)])));

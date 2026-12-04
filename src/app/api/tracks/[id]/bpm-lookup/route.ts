@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { lookupBpmFromDeezer } from "@/lib/deezerBpm";
 import { apiHandler, notFound, unauthorized } from "@/lib/apiRoute";
+import { handSetFields } from "@/lib/songTempoKey";
 
 /**
  * Confidence assigned to a Deezer metadata match — above mix-engine.ts's
@@ -38,7 +39,8 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
 
   const updated = await prisma.track.update({
     where: { id },
-    data: { bpm, bpmConfidence: METADATA_BPM_CONFIDENCE, bpmSource: "metadata" },
+    // A key set by hand keeps its marker.
+    data: { bpm, bpmConfidence: METADATA_BPM_CONFIDENCE, bpmSource: handSetFields(track.bpmSource).key ? track.bpmSource : "metadata" },
   });
   return NextResponse.json({ bpm: updated.bpm, bpmConfidence: updated.bpmConfidence, bpmSource: updated.bpmSource });
 }

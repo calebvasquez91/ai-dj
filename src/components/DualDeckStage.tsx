@@ -46,6 +46,7 @@ import {
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
 import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
+import { measuredTempoOf, pinnedTempo } from "@/lib/fileTagAnalysis";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
@@ -900,7 +901,7 @@ export function DualDeckStage() {
     const state = useStore.getState();
     analyzingIdRef.current = track.id;
     if (kind === "fresh") state.startAnalyzing(track.id);
-    const run = withTimeout(analyzeTrackFromUrl(track.sourceUrl, { taggedBpm: track.fileTags?.bpm }), ANALYSIS_JOB_TIMEOUT_MS, "Track analysis");
+    const run = withTimeout(analyzeTrackFromUrl(track.sourceUrl, { taggedBpm: pinnedTempo(track) }), ANALYSIS_JOB_TIMEOUT_MS, "Track analysis");
     // An "upgrade" adds the song map (src/lib/song-map.ts), silently — the server can't store one yet — and keeps the
     // persisted numbers as they are, except the tempo: analyses saved before the song map's tempo estimator was used
     // read most 120 BPM tracks as 60, so when the fresh run disagrees the whole fresh analysis replaces it (and is
@@ -912,7 +913,8 @@ export function DualDeckStage() {
             .then((fresh) => {
               const state = useStore.getState();
               const saved = state.trackAnalysis[track.id];
-              if (fresh.songMap && saved && tempoChanged(saved, fresh)) state.setTrackAnalysis(track.id, fresh);
+              // Measurement against measurement: `saved` may have a file tag laid over it.
+              if (fresh.songMap && saved && tempoChanged(measuredTempoOf(saved), fresh)) state.setTrackAnalysis(track.id, fresh);
               else state.setTrackSongMap(track.id, fresh.songMap ?? null);
             })
             .catch(() => useStore.getState().setTrackSongMap(track.id, null))

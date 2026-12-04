@@ -2,6 +2,7 @@ import type { Track } from "@/types/music";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { LyricalFingerprint } from "@/lib/lyrics";
 import { pickWeightedNext, type SequencingCandidate } from "@/lib/track-sequencing";
+import { selectionAnalysis } from "@/lib/fileTagAnalysis";
 
 /** How many tracks Shuffle Play queues up when it starts. */
 export const SHUFFLE_INITIAL_COUNT = 10;
@@ -22,7 +23,7 @@ function toCandidate(
 ): SequencingCandidate {
   return {
     track,
-    analysis: trackAnalysis[track.id] ?? null,
+    analysis: selectionAnalysis(track, trackAnalysis),
     lyricalFingerprint: lyricalFingerprints[track.id] ?? null,
   };
 }
