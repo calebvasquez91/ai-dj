@@ -9,8 +9,7 @@ import { apiHandler, jsonError, notFound } from "@/lib/apiRoute";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
 import { prisma } from "@/lib/prisma";
 import { recordAdminLibraryEdit } from "@/lib/adminAudit";
-import { MUSIC_SELECT, editsTempoOrKey, parseMusicEdit, toMusicRow } from "@/lib/adminMusic";
-import { manualSourceFor } from "@/lib/songTempoKey";
+import { MUSIC_SELECT, musicEditColumns, parseMusicEdit, toMusicRow } from "@/lib/adminMusic";
 
 async function handlePATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await feedbackOwnerSession();
@@ -23,9 +22,7 @@ async function handlePATCH(request: Request, { params }: { params: Promise<{ id:
   const before = await prisma.track.findUnique({ where: { id }, select: { id: true, artist: true, title: true, userId: true, bpm: true, key: true, bpmSource: true, tagsJson: true } });
   if (!before) return notFound("Song not found.");
   // Only the field that was typed is marked: the other keeps following the file's tag. A song nobody has played can be set too, to overrule a wrong tag.
-  const data = editsTempoOrKey(edit.data)
-    ? { ...edit.data, bpmSource: manualSourceFor(before.bpmSource, { tempo: edit.data.bpm !== undefined, key: edit.data.key !== undefined }) }
-    : edit.data;
+  const data = musicEditColumns(edit.data, before.bpmSource);
   const renamed = edit.data.artist !== undefined || edit.data.title !== undefined;
   const history = {
     ...(edit.data.artist !== undefined ? { artist: edit.data.artist } : {}),

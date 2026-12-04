@@ -210,6 +210,25 @@ describe("saving an analysis", () => {
   });
 });
 
+describe("setYoutubeBpm", () => {
+  const video = (over: Partial<Track> = {}) => ({ id: "v", title: "v", artist: "x", durationSec: 200, addedAt: 0, source: "youtube", youtubeVideoId: "v", ...over }) as Track;
+  const tapped = { ...fallbackAnalysis(), bpm: 128, bpmConfidence: 0.9, fallback: false };
+
+  it("takes a tapped tempo", () => {
+    stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [video()] });
+    useStore.getState().setYoutubeBpm("v", tapped, "tap", true);
+    expect(useStore.getState().trackAnalysis.v.bpm).toBe(128);
+  });
+
+  it("keeps what the admin set by hand over a tap, as the server does", () => {
+    stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [video({ handSet: { bpm: 100, key: "A minor", camelotKey: "8A" } })] });
+    useStore.getState().setYoutubeBpm("v", tapped, "tap", true);
+    expect(useStore.getState().trackAnalysis.v).toMatchObject({ bpm: 100, camelotKey: "8A", fallback: false });
+  });
+});
+
 describe("removeLocalTrack", () => {
   it("keeps the track and reports when the server refuses", async () => {
     stubFetchStatus(500);

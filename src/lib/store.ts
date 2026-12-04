@@ -1170,7 +1170,8 @@ export const useStore = create<PlayerState>()(
             playlists: s.playlists.map((p) => ({ ...p, tracks: p.tracks.map(patch) })),
             queue: s.queue.map(patch),
             currentTrack: s.currentTrack ? patch(s.currentTrack) : s.currentTrack,
-            trackAnalysis: { ...s.trackAnalysis, [trackId]: analysis },
+            // A tap or a lookup is a measurement: what the admin set by hand stays over it, as the server keeps it.
+            trackAnalysis: { ...s.trackAnalysis, [trackId]: withFileTags(analysis, storedSong(s, trackId)) },
           };
         });
         if (persist) {

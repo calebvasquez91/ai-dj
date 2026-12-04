@@ -58,6 +58,14 @@ export function tempoChanged(saved: TempoReading, fresh: TempoReading): boolean 
   return Math.abs(fresh.bpm / saved.bpm - 1) > 0.01 || Math.abs(fresh.bpmConfidence - saved.bpmConfidence) > 0.1;
 }
 
+/**
+ * Whether an upgrade run's analysis should replace the persisted one. Never for a tempo set by hand: the saved tempo is then the admin's and not a
+ * measurement, so a fresh run would "disagree" with it every session and be sent to the server again.
+ */
+export function upgradeReplacesSaved(saved: TempoReading, fresh: TempoReading, handSetBpm: number | undefined): boolean {
+  return handSetBpm == null && tempoChanged(saved, fresh);
+}
+
 export function pickNextAnalysisJob<T extends JobTrack>({
   currentTrack,
   queue,

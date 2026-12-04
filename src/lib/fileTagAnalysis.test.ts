@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tempoChanged } from "@/lib/analysisJobs";
 import { fallbackAnalysis, type TrackAnalysis } from "@/lib/audio-analysis-core";
-import { findSong, isPlaceholderAnalysis, measuredTempoOf, pinnedTempo, selectionAnalysis, withFileTags } from "@/lib/fileTagAnalysis";
+import { deckTempoLabel, findSong, isPlaceholderAnalysis, measuredTempoOf, pinnedTempo, selectionAnalysis, withFileTags } from "@/lib/fileTagAnalysis";
 import { MIN_KEY_CONFIDENCE_FOR_SCORING, MIN_TEMPO_CONFIDENCE_FOR_TRUST, planTransition } from "@/lib/mix-engine";
 import type { SongMap } from "@/lib/song-map";
 import { planSongSync } from "@/lib/songSync";
@@ -150,6 +150,31 @@ describe("selectionAnalysis", () => {
     expect(selectionAnalysis(track("t", tagged), {})).toMatchObject({ bpm: 118, camelotKey: "1A", fallback: true, waveformPeaks: [] });
     expect(selectionAnalysis(track("t", { fileTags: { camelotKey: "1A" } }), {})).toMatchObject({ bpm: 0, camelotKey: "1A" });
     expect(selectionAnalysis(track("t"), {})).toBeNull();
+  });
+});
+
+describe("deckTempoLabel", () => {
+  const song = track("t");
+  const video = (over: Partial<Track> = {}) => ({ id: "v", title: "v", artist: "x", durationSec: 200, addedAt: 0, source: "youtube", youtubeVideoId: "v", ...over }) as Track;
+
+  it("says a song is being analysed only while it has no analysis", () => {
+    expect(deckTempoLabel(song, undefined)).toBe("Analyzing…");
+    expect(deckTempoLabel(song, fallbackAnalysis())).toBe("No BPM");
+    expect(deckTempoLabel(song, measured())).toBe("77 BPM");
+  });
+
+  it("shows a tagged or hand-set tempo over a failed analysis", () => {
+    expect(deckTempoLabel(song, withFileTags(fallbackAnalysis(), { fileTags: { bpm: 126 } }))).toBe("126 BPM");
+    expect(deckTempoLabel(song, withFileTags(fallbackAnalysis(), { handSet: { bpm: 100 } }))).toBe("100 BPM");
+    // A key alone says nothing about the tempo.
+    expect(deckTempoLabel(song, withFileTags(fallbackAnalysis(), { fileTags: { camelotKey: "1A" } }))).toBe("No BPM");
+  });
+
+  it("marks only a looked-up YouTube tempo as an estimate", () => {
+    expect(deckTempoLabel(video(), undefined)).toBe("No BPM yet");
+    expect(deckTempoLabel(video({ bpmSource: "metadata" } as Partial<Track>), measured())).toBe("77 BPM (est.)");
+    expect(deckTempoLabel(video({ bpmSource: "tap" } as Partial<Track>), measured())).toBe("77 BPM");
+    expect(deckTempoLabel(video({ bpmSource: "metadata", handSet: { bpm: 100 } } as Partial<Track>), measured())).toBe("77 BPM");
   });
 });
 

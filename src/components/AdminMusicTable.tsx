@@ -111,13 +111,16 @@ function EditableCell({
 }
 
 /** A BPM or key as the player mixes with it: marked when it is the file's own tag, with the app's measurement underneath when that says otherwise. */
-function MixedValue({ value, fromTag, measured }: { value: React.ReactNode; fromTag: boolean; measured: React.ReactNode }) {
+function MixedValue({ value, fromTag, unused = false, measured }: { value: React.ReactNode; fromTag: boolean; unused?: boolean; measured: React.ReactNode }) {
   return (
     <>
       {value ?? <span className="text-faint">—</span>}
       {fromTag && (
-        <span className="ml-1 align-middle text-[10px] font-semibold uppercase text-faint" title="From the file's own tags">
-          tag
+        <span
+          className="ml-1 align-middle text-[10px] font-semibold uppercase text-faint"
+          title={unused ? "From the file's own tags. The title names two tempos, so the player measures the song instead." : "From the file's own tags"}
+        >
+          {unused ? "tag, not used" : "tag"}
         </span>
       )}
       {measured != null && <span className="block text-xs text-faint">app measured {measured}</span>}
@@ -458,6 +461,7 @@ export function AdminMusicTable() {
                         <MixedValue
                           value={row.bpm != null ? Math.round(row.bpm * 10) / 10 : null}
                           fromTag={row.bpmFromTag}
+                          unused={row.bpmTagUnused}
                           measured={row.measuredBpm != null ? Math.round(row.measuredBpm * 10) / 10 : null}
                         />
                       }
@@ -489,7 +493,7 @@ export function AdminMusicTable() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-faint">
-          Click any cell to edit it, then press Enter. Red means the song has no {Object.values(MISSING_LABEL).join(", ")} yet. Changes are saved for every account. BPM and key are the ones the player mixes with; &quot;tag&quot; marks one that comes from the file itself. Type a different value to overrule it.
+          Click any cell to edit it, then press Enter. Red means the song has no {Object.values(MISSING_LABEL).join(", ")} yet. Changes are saved for every account. BPM and key are the ones the player mixes with; &quot;tag&quot; marks one that comes from the file itself, and &quot;tag, not used&quot; the single BPM tag of a tempo-change edit, which the player measures instead. Type a different value to overrule it.
         </p>
         {pager}
       </div>

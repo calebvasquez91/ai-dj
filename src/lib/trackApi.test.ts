@@ -136,6 +136,8 @@ describe("the file's own tags", () => {
     const res = toTrackApiResponse(makePrismaTrack({ bpm: 120, bpmSource: "manual-tempo" }));
     expect(res.analysis).toBeNull();
     expect(res.handSet).toEqual({ bpm: 120 });
+    // Nor when what is saved under it is the empty stand-in of a failed analysis: the hand value's confidence must not vouch for its beat anchor.
+    expect(toTrackApiResponse(makePrismaTrack({ bpm: 120, bpmConfidence: 1, bpmSource: "manual-tempo", waveformPeaksJson: "[]" })).analysis).toBeNull();
     expect(toTrackApiResponse(makePrismaTrack({ bpm: 120, bpmSource: "manual-tempo", waveformPeaksJson: "[0.5]" })).analysis?.bpm).toBe(120);
   });
 });

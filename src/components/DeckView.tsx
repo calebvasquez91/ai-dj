@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { camelotCompatibility, planArgsFromState, planTransition, type DjSetMode } from "@/lib/mix-engine";
 import { fallbackAnalysis, type TrackAnalysis } from "@/lib/audio-analysis";
+import { deckTempoLabel } from "@/lib/fileTagAnalysis";
 import { buildSyncReport, describeKey, describeSyncReport } from "@/lib/syncEngine";
 import { useDjWeights } from "@/lib/dj-weights";
 import { useTapTempo } from "@/lib/tapTempo";
@@ -48,12 +49,15 @@ const MIN_KEY_CONFIDENCE_FOR_DISPLAY = 0.15;
 
 function Waveform({
   peaks,
+  pending,
   progressRatio,
   markerRatio,
   spooky = false,
   colors,
 }: {
   peaks: number[];
+  /** True while an analysis is still to come: with no peaks and none coming, the box says there is no waveform. */
+  pending: boolean;
   progressRatio?: number;
   markerRatio?: number;
   /** The played bars' colours (lib/waveformColors.ts): the app's accent tokens, a cover's colours, or a holiday theme's. Not used while spooky. */
@@ -82,7 +86,7 @@ function Waveform({
   if (peaks.length === 0) {
     return (
       <div className="h-12 rounded-md bg-surface-hover flex items-center justify-center text-[10px] text-muted">
-        Analyzing…
+        {pending ? "Analyzing…" : "No waveform"}
       </div>
     );
   }
@@ -177,11 +181,7 @@ function DeckCard({
       </div>
       <div className="flex items-center gap-2 text-[11px]">
         <span className="rounded-full border border-border px-2 py-0.5 font-mono">
-          {analysis && !analysis.fallback
-            ? `${Math.round(analysis.bpm)} BPM${track.source === "youtube" && track.bpmSource === "metadata" ? " (est.)" : ""}`
-            : track.source === "youtube"
-              ? "No BPM yet"
-              : "Analyzing…"}
+          {deckTempoLabel(track, analysis)}
         </span>
         {camelot && (
           <span
@@ -192,9 +192,10 @@ function DeckCard({
           </span>
         )}
       </div>
-      {track.source === "youtube" && <TapTempoControl key={track.id} trackId={track.id} />}
+      {/* A tempo the admin set by hand stands: there is nothing a tap could change. */}
+      {track.source === "youtube" && track.handSet?.bpm == null && <TapTempoControl key={track.id} trackId={track.id} />}
       <EnergyGraph peaks={analysis?.waveformPeaks ?? []} progressRatio={progressRatio} />
-      <Waveform peaks={analysis?.waveformPeaks ?? []} progressRatio={progressRatio} markerRatio={markerRatio} spooky={spooky} colors={waveColors} />
+      <Waveform peaks={analysis?.waveformPeaks ?? []} pending={!analysis && track.source === "local"} progressRatio={progressRatio}markerRatio={markerRatio} spooky={spooky} colors={waveColors} />
       {hotCues && currentTimeSec != null && (
         <HotCuePads trackId={track.id} slots={hotCues} currentTimeSec={currentTimeSec} />
       )}

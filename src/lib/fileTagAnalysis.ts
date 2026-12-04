@@ -71,6 +71,17 @@ export function selectionAnalysis(track: Track, analyses: Record<string, TrackAn
   };
 }
 
+/** A deck's tempo badge. Only a local song with nothing stored yet is still being analysed: a stored analysis, a failed one included, will not change by waiting. */
+export function deckTempoLabel(track: Track, analysis: TrackAnalysis | undefined): string {
+  // A tempo from a tag or a hand edit (`measured` is then set) is known even when the analysis under it failed.
+  if (analysis && analysis.bpm > 0 && (!analysis.fallback || analysis.measured)) {
+    const estimated = track.source === "youtube" && track.bpmSource === "metadata" && track.handSet?.bpm == null;
+    return `${Math.round(analysis.bpm)} BPM${estimated ? " (est.)" : ""}`;
+  }
+  if (track.source === "youtube") return "No BPM yet";
+  return analysis ? "No BPM" : "Analyzing…";
+}
+
 /** A song, looked up by id in these lists in order: the first copy found is the one believed. */
 export function findSong(trackId: string, ...lists: readonly (readonly (Track | null | undefined)[])[]): Track | undefined {
   for (const list of lists) {

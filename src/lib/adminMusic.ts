@@ -4,7 +4,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { PITCH_CLASSES, camelotForKey, camelotRank } from "@/lib/camelot";
 import { cleanTags, cleanText, MAX_TEXT_LENGTH } from "@/lib/apiValidation";
-import { chooseKey, chooseTempo, tempoKeySourcesOf, type TempoKeyColumns } from "@/lib/songTempoKey";
+import { HAND_SET_CONFIDENCE, chooseKey, chooseTempo, manualSourceFor, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
 
 export const PAGE_SIZES = [25, 50, 100, 250] as const;
 export const DEFAULT_PAGE_SIZE = 50;
@@ -207,6 +207,8 @@ export type MusicRow = {
   bpm: number | null;
   /** True when `bpm` is the file's tag. */
   bpmFromTag: boolean;
+  /** True when that tag is listed only because nothing else is: the title names two tempos, so the player leaves it alone (lib/songTempoKey.ts). */
+  bpmTagUnused: boolean;
   /** The app's own measurement, when it differs from the BPM shown. */
   measuredBpm: number | null;
   key: string | null;
@@ -237,6 +239,8 @@ export function toMusicRow(song: MusicSongRow): MusicRow {
   const handBpm = sources.handSet?.bpm != null;
   // From the tag: the player's choice is the tag, or the tag is all there is.
   const bpmFromTag = !handBpm && bpm != null && bpm === song.tagBpm && bpm !== song.bpm;
+  // A confidence of 0 is the stand-in saved for a failed analysis, not something the app measured.
+  const measured = song.bpmConfidence === 0 ? null : song.bpm;
   const chosenKey = chooseKey(sources);
   const key = chosenKey ? chosenKey.key : song.key ?? song.tagKey;
   const keyFromTag = chosenKey ? chosenKey.from === "tag" : song.key == null && song.tagKey != null;
@@ -251,7 +255,8 @@ export function toMusicRow(song: MusicSongRow): MusicRow {
     analysed: song.bpm != null,
     bpm,
     bpmFromTag,
-    measuredBpm: song.bpm != null && bpm != null && Math.abs(song.bpm - bpm) >= 0.05 ? song.bpm : null,
+    bpmTagUnused: bpmFromTag && titleNamesTwoTempos(song.title),
+    measuredBpm: measured != null && bpm != null && Math.abs(measured - bpm) >= 0.05 ? measured : null,
     key,
     camelot: shownCamelot(song),
     keyFromTag,
@@ -306,9 +311,20 @@ export type MusicEdit = {
   tagsJson?: string | null;
 };
 
-/** True when the edit changes the song's tempo or key: the route then marks that field as set by hand (lib/songTempoKey.ts). */
-export function editsTempoOrKey(data: MusicEdit): boolean {
-  return data.bpm !== undefined || data.key !== undefined;
+/**
+ * The columns the route writes for an edit. A typed BPM or key is marked as set by hand (lib/songTempoKey.ts) and stored with the trust of one: from
+ * then on the app's own analysis may not write those columns (api/tracks/[id]), so nothing else would ever give them a confidence. A cleared key has none.
+ */
+export function musicEditColumns(edit: MusicEdit, previousSource: string | null | undefined): MusicEdit & { bpmConfidence?: number; keyConfidence?: number; bpmSource?: string } {
+  const tempo = edit.bpm !== undefined;
+  const key = edit.key !== undefined;
+  if (!tempo && !key) return edit;
+  return {
+    ...edit,
+    ...(tempo ? { bpmConfidence: HAND_SET_CONFIDENCE } : {}),
+    ...(key ? { keyConfidence: edit.camelotKey ? HAND_SET_CONFIDENCE : 0 } : {}),
+    bpmSource: manualSourceFor(previousSource, { tempo, key }),
+  };
 }
 
 export type MusicEditResult = { ok: true; data: MusicEdit } | { ok: false; error: string };

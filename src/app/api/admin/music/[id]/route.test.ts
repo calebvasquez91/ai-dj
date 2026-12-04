@@ -65,23 +65,23 @@ describe("PATCH /api/admin/music/[id]", () => {
 
   it("marks only the field that was typed as set by hand, on a song nobody has played too", async () => {
     expect((await patch({ bpm: 128 })).status).toBe(200);
-    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 128, bpmSource: "manual-tempo" });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 128, bpmConfidence: 1, bpmSource: "manual-tempo" });
     mocks.update.mockClear();
     await patch({ key: "A minor" });
-    expect(mocks.update.mock.calls[0][0].data).toEqual({ key: "A minor", camelotKey: "8A", bpmSource: "manual-key" });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ key: "A minor", camelotKey: "8A", keyConfidence: 1, bpmSource: "manual-key" });
   });
 
   it("adds a second hand edit to the first", async () => {
     mocks.findUnique.mockResolvedValue({ ...before, bpm: 60, bpmSource: "manual-key" });
     await patch({ bpm: 120 });
-    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120, bpmSource: "manual" });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120, bpmConfidence: 1, bpmSource: "manual" });
   });
 
   it("saves a BPM and key together and marks both as set by hand", async () => {
     mocks.findUnique.mockResolvedValue({ ...before, bpm: 60 });
     const res = await patch({ bpm: 120.456, key: "Am" });
     expect(res.status).toBe(200);
-    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120.46, key: "A minor", camelotKey: "8A", bpmSource: "manual" });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120.46, bpmConfidence: 1, key: "A minor", camelotKey: "8A", keyConfidence: 1, bpmSource: "manual" });
   });
 
   it("does not mark the song as set by hand for an edit to the name or tags", async () => {

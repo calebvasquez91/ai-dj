@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  editsTempoOrKey,
+  musicEditColumns,
   isMissingText,
   missingAnyWhere,
   missingFields,
@@ -19,6 +19,8 @@ import {
   type MusicSongRow,
   type TempoKeyRow,
 } from "./adminMusic";
+import { trustedCamelot } from "./camelot";
+import { HAND_SET_CONFIDENCE } from "./songTempoKey";
 
 describe("parseMusicQuery", () => {
   it("falls back to sane defaults", () => {
@@ -215,6 +217,18 @@ describe("toMusicRow", () => {
     expect(row).toMatchObject({ bpm: 98.4, bpmFromTag: false, measuredBpm: null, key: "C major", camelot: "8B", keyFromTag: false, measuredKey: null });
   });
 
+  it("says when a listed tag is one the player does not use", () => {
+    const title = "Song (Transition 120-104)";
+    expect(toMusicRow(song({ title, bpm: null, tagBpm: 104 }))).toMatchObject({ bpm: 104, bpmFromTag: true, bpmTagUnused: true });
+    expect(toMusicRow(song({ title, bpm: 120, tagBpm: 104 }))).toMatchObject({ bpm: 120, bpmFromTag: false, bpmTagUnused: false });
+    expect(toMusicRow(song({ bpm: null, tagBpm: 104 }))).toMatchObject({ bpm: 104, bpmTagUnused: false });
+  });
+
+  it("does not call the stand-in of a failed analysis the app's measurement", () => {
+    expect(toMusicRow(song({ bpm: 120, bpmConfidence: 0, tagBpm: 95 }))).toMatchObject({ bpm: 95, bpmFromTag: true, measuredBpm: null });
+    expect(toMusicRow(song({ bpm: 120, bpmConfidence: 0.2, tagBpm: 95 }))).toMatchObject({ bpm: 95, measuredBpm: 120 });
+  });
+
   it("calls a song analysed only when it has a tempo", () => {
     expect(toMusicRow(song({ bpm: null })).analysed).toBe(false);
   });
@@ -263,10 +277,13 @@ describe("parseMusicEdit", () => {
     expect(parseMusicEdit({ bpm: null })).toMatchObject({ ok: false });
   });
 
-  it("knows which edits touch the tempo or key (they mark the song as set by hand)", () => {
-    expect(editsTempoOrKey({ bpm: 120 })).toBe(true);
-    expect(editsTempoOrKey({ key: null, camelotKey: null })).toBe(true);
-    expect(editsTempoOrKey({ artist: "A", tagsJson: null })).toBe(false);
+  it("stores a typed tempo or key as set by hand, trusted as one, and leaves other edits alone", () => {
+    expect(musicEditColumns({ bpm: 120 }, null)).toEqual({ bpm: 120, bpmConfidence: HAND_SET_CONFIDENCE, bpmSource: "manual-tempo" });
+    expect(musicEditColumns({ key: "A minor", camelotKey: "8A" }, "manual-tempo")).toEqual({ key: "A minor", camelotKey: "8A", keyConfidence: HAND_SET_CONFIDENCE, bpmSource: "manual" });
+    expect(musicEditColumns({ key: null, camelotKey: null }, null)).toEqual({ key: null, camelotKey: null, keyConfidence: 0, bpmSource: "manual-key" });
+    expect(musicEditColumns({ artist: "A", tagsJson: null }, "tap")).toEqual({ artist: "A", tagsJson: null });
+    // The trust is what lets Create with DJ order by a key nobody ever measured.
+    expect(trustedCamelot("8A", musicEditColumns({ key: "A minor", camelotKey: "8A" }, null).keyConfidence)).toBe("8A");
   });
 
   it("refuses a blank artist or name, a bad BPM, a bad key and a non-list of tags", () => {

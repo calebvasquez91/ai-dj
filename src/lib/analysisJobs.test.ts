@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analysesStored, pickNextAnalysisJob, tempoChanged, type JobAnalysis, type JobTrack } from "./analysisJobs";
+import { analysesStored, pickNextAnalysisJob, tempoChanged, upgradeReplacesSaved, type JobAnalysis, type JobTrack } from "./analysisJobs";
 
 const local = (id: string): JobTrack => ({ id, source: "local" });
 const yt = (id: string): JobTrack => ({ id, source: "youtube" });
@@ -93,6 +93,20 @@ describe("pickNextAnalysisJob", () => {
     pick({ queue, trackAnalysis: analysis });
     expect(queue).toHaveLength(1);
     expect(analysis).toEqual({ now: done });
+  });
+});
+
+describe("upgradeReplacesSaved", () => {
+  const saved = { bpm: 100, bpmConfidence: 1 };
+  const fresh = { bpm: 124, bpmConfidence: 0.8 };
+
+  it("replaces a saved measurement the fresh run disagrees with", () => {
+    expect(upgradeReplacesSaved(saved, fresh, undefined)).toBe(true);
+    expect(upgradeReplacesSaved(fresh, fresh, undefined)).toBe(false);
+  });
+
+  it("leaves a song whose tempo was set by hand: the saved number is not a measurement to compare with", () => {
+    expect(upgradeReplacesSaved(saved, fresh, 100)).toBe(false);
   });
 });
 
