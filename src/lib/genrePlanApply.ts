@@ -43,8 +43,8 @@ const ECHO_OUT_TRANSITION_ID = "echo-out";
 /** The engine's shortest executable overlap: a phrase blend (a hard cut is switched off). */
 export const SHORT_BLEND_TRANSITION_ID = "phrase-blend";
 
-/** No window shorter than this: under a couple of seconds a blend is a click, not a mix. */
-export const MIN_SHORT_WINDOW_SEC = 2;
+/** No window shorter than this: much under it a blend is heard as a cut. The same as the engine's shortest overlap (MIN_OVERLAP_SEC in mix-engine.ts, not imported because that file imports this one). */
+export const MIN_SHORT_WINDOW_SEC = 1.5;
 
 /** Whether a plan is a beat-synced blend that the sync pipeline must receive unchanged. */
 export function isBeatSyncedBlend(plan: Pick<GenreTransitionPlan, "style">): boolean {
