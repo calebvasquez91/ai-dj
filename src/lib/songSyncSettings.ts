@@ -6,9 +6,11 @@
 
 export interface SongSyncSettings {
   auto: boolean;
+  /** Pairs too far apart to morph are mixed with a transition sound (lib/insertTransition.ts). ON by default; it does nothing without such sounds in the FX library. */
+  inserts: boolean;
 }
 
-export const SONG_SYNC_DEFAULTS: SongSyncSettings = { auto: true };
+export const SONG_SYNC_DEFAULTS: SongSyncSettings = { auto: true, inserts: true };
 export const SONG_SYNC_STORAGE_KEY = "ai-dj:song-sync";
 
 export function parseSongSyncSettings(raw: string | null): SongSyncSettings {
@@ -16,7 +18,10 @@ export function parseSongSyncSettings(raw: string | null): SongSyncSettings {
   try {
     const value = JSON.parse(raw) as Partial<SongSyncSettings> | null;
     if (!value || typeof value !== "object") return SONG_SYNC_DEFAULTS;
-    return { auto: typeof value.auto === "boolean" ? value.auto : SONG_SYNC_DEFAULTS.auto };
+    return {
+      auto: typeof value.auto === "boolean" ? value.auto : SONG_SYNC_DEFAULTS.auto,
+      inserts: typeof value.inserts === "boolean" ? value.inserts : SONG_SYNC_DEFAULTS.inserts,
+    };
   } catch {
     return SONG_SYNC_DEFAULTS;
   }

@@ -1,6 +1,8 @@
 "use client";
 
 import { useStore } from "@/lib/store";
+import { getEligibleFX } from "@/lib/fxAffinity";
+import { INSERT_STYLE_NAMES, INSERT_STYLES, insertSoundsByStyle } from "@/lib/insertTransition";
 import {
   describeSongSyncBpmRow,
   describeSongSyncKeyRow,
@@ -46,6 +48,12 @@ export function SongSyncPanel() {
   const auto = useStore((s) => s.songSyncAuto);
   const setAuto = useStore((s) => s.setSongSyncAuto);
   const requestSongSync = useStore((s) => s.requestSongSync);
+  const inserts = useStore((s) => s.songSyncInserts);
+  const setInserts = useStore((s) => s.setSongSyncInserts);
+  const insertNote = useStore((s) => s.insertNote);
+  const fxLibrary = useStore((s) => s.fxLibrary);
+  const spooky = useStore((s) => s.activePlaylistTheme === "spooky");
+  const sounds = insertSoundsByStyle(getEligibleFX(fxLibrary, spooky));
   const hasNext = useStore((s) => s.queue.length > 0);
   const hasTrack = useStore((s) => s.currentTrack != null);
 
@@ -99,12 +107,36 @@ export function SongSyncPanel() {
           />
           Auto
         </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer" title="On: two songs too far apart in tempo to morph are mixed with a transition sound from the FX library. The DJ picks a spinback, riser or echo wash; the Audio Engineer times it to the bar, matches its level and works the EQ.">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={inserts}
+            onChange={(e) => setInserts(e.target.checked)}
+            data-testid="song-sync-inserts"
+            className="accent-accent-purple"
+          />
+          Sound inserts
+        </label>
         {status == null && (
           <span className="text-[11px] text-muted">
-            {auto ? "Every automatic mix is a tempo and key morph." : "Auto is off: ordinary transitions run."}
+            {auto ? (inserts ? "Automatic mixes morph tempo and key; songs too far apart get a sound insert." : "Every automatic mix is a tempo and key morph.") : "Auto is off: ordinary transitions run."}
           </span>
         )}
       </div>
+
+      {inserts && (
+        <p className="text-[11px] text-muted" data-testid="insert-sounds">
+          {INSERT_STYLES.some((style) => sounds[style].length > 0)
+            ? `Transition sounds ready: ${INSERT_STYLES.map((style) => `${sounds[style].length} ${INSERT_STYLE_NAMES[style].toLowerCase()}`).join(", ")}.`
+            : "No transition sounds yet: add FX tagged insert-spinback, insert-riser or insert-wash."}
+        </p>
+      )}
+      {insertNote && (
+        <p className="text-xs text-accent-purple" data-testid="insert-note">
+          {insertNote}
+        </p>
+      )}
 
       {status && (
         <div className="flex flex-col gap-1.5 text-xs" data-testid="song-sync-readout" data-phase={status.phase}>

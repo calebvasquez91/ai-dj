@@ -262,6 +262,10 @@ interface PlayerState {
   songSyncRequestId: number;
   /** The morph in progress, or null. Written only by DualDeckStage (a mirror of the real morph); the DJ board reads it. */
   songSync: SongSyncStatus | null;
+  /** "Sound inserts": a pair too far apart in tempo to morph is mixed with a spinback, riser or echo wash from the FX library (lib/insertTransition.ts). Saved per device. */
+  songSyncInserts: boolean;
+  /** What the DJ and the Audio Engineer have lined up for such a pair, or are doing; null when there is nothing. Written only by DualDeckStage. */
+  insertNote: string | null;
   /** Opportunistic tempo/key-matched dual-track mashup moments — a distinct, rarer "special moment" from ambience FX. */
   mashupEnabled: boolean;
 
@@ -421,6 +425,8 @@ interface PlayerState {
   loadSongSync: () => void;
   requestSongSync: () => void;
   setSongSync: (status: SongSyncStatus | null) => void;
+  setSongSyncInserts: (on: boolean) => void;
+  setInsertNote: (note: string | null) => void;
   /** Reads the saved Auto FX settings (browser only; called once on app load). */
   loadAutoFx: () => void;
   setMashupEnabled: (enabled: boolean) => void;
@@ -607,6 +613,8 @@ export const useStore = create<PlayerState>()(
       songSyncAuto: true,
       songSyncRequestId: 0,
       songSync: null,
+      songSyncInserts: true,
+      insertNote: null,
       mashupEnabled: true,
 
       mixerPanelOpen: false,
@@ -1100,10 +1108,18 @@ export const useStore = create<PlayerState>()(
       setStemAutopilotStatus: (stemAutopilot) => set({ stemAutopilot }),
       setVocalMashup: (vocalMashup) => set({ vocalMashup }),
       setSongSyncAuto: (songSyncAuto) => {
-        saveSongSyncSettings({ auto: songSyncAuto });
+        saveSongSyncSettings({ auto: songSyncAuto, inserts: get().songSyncInserts });
         set({ songSyncAuto });
       },
-      loadSongSync: () => set({ songSyncAuto: loadSongSyncSettings().auto }),
+      setSongSyncInserts: (songSyncInserts) => {
+        saveSongSyncSettings({ auto: get().songSyncAuto, inserts: songSyncInserts });
+        set(songSyncInserts ? { songSyncInserts } : { songSyncInserts, insertNote: null });
+      },
+      setInsertNote: (insertNote) => set((s) => (s.insertNote === insertNote ? s : { insertNote })),
+      loadSongSync: () => {
+        const saved = loadSongSyncSettings();
+        set({ songSyncAuto: saved.auto, songSyncInserts: saved.inserts });
+      },
       requestSongSync: () => set((s) => ({ songSyncRequestId: s.songSyncRequestId + 1 })),
       setSongSync: (songSync) => set({ songSync }),
       setMashupEnabled: (enabled) => set({ mashupEnabled: enabled }),

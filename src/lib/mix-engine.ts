@@ -233,7 +233,9 @@ export type TransitionEffect =
   | "channel-eq-work"
   | "vocal-layer"
   | "reverse-out"
-  | "loop-hold";
+  | "loop-hold"
+  /** A sound-insert transition (lib/insertTransition.ts): run by DualDeckStage itself, never planned by planTransition. */
+  | "insert";
 
 const TRANSITION_EFFECT_BY_ID: Record<string, TransitionEffect> = {
   "bass-swap": "highpass-sweep",

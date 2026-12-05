@@ -114,6 +114,29 @@ import {
   spookyMoment,
   type SpookyFxState,
 } from "@/lib/spookyFx";
+import {
+  applyInsert,
+  ARM_MARGIN_SEC,
+  chooseInsert,
+  describeInsert,
+  energyBefore,
+  engineerInsert,
+  INSERT_STYLES,
+  insertSoundsByStyle,
+  isHardPair,
+  levelBetween,
+  measureSound,
+  NO_INSERT_MEMORY,
+  pickCut,
+  pickEntry,
+  PREROLL_SEEK_SEC,
+  prerollRate,
+  rememberInsert,
+  type CutPoint,
+  type InsertPlan,
+  type InsertStyle,
+} from "@/lib/insertTransition";
+import { clampFxLevel, FX_DEFAULT_LEVEL } from "@/lib/layerMix";
 import type { FxSound, LocalTrack, Track } from "@/types/music";
 
 type DeckId = "A" | "B";
@@ -426,6 +449,26 @@ interface DeckNodes {
 }
 
 const TICK_INTERVAL_MS = 100;
+/** Sound-insert transitions: the earliest a cut may be planned ahead of now, how long before it the sound and both songs are read, the shortest lead for Mix Now, how close to the end an unready one is given up, and how often its performance is watched. */
+const INSERT_MIN_LEAD_SEC = 12;
+const INSERT_PREP_AHEAD_SEC = 45;
+const INSERT_MANUAL_LEAD_SEC = 6;
+const INSERT_LAST_CHANCE_SEC = 8;
+const INSERT_TICK_MS = 40;
+
+/** One sound-insert transition from planning to performance, for one pair of songs. */
+interface InsertJob {
+  pair: string;
+  /** Asked for with Mix Now: it runs even with Auto-DJ off, on the soonest good line. */
+  manual: boolean;
+  /** What Mix Now does instead if this can't be played. */
+  fallback: (() => void) | null;
+  status: "idle" | "waiting" | "preparing" | "ready" | "performing" | "off";
+  /** A cut was missed: the next one is taken on the soonest good line. */
+  missed: boolean;
+  cut: CutPoint | null;
+  ready: { plan: InsertPlan; buffer: AudioBuffer; soundId: string; style: InsertStyle; short: string; full: string } | null;
+}
 /** How long the vocal mashup waits for its two buffers (the vocal stem and the incoming mix) before the normal transition takes over. */
 const VOCAL_MASHUP_PREP_TIMEOUT_MS = 10_000;
 /** How often the vocal mashup's status is written to the store (the audio itself updates every tick). */
@@ -634,6 +677,9 @@ export function DualDeckStage() {
   // pair — a pair that can't be morphed gets the ordinary transition); the memoized plan per pair for the trigger;
   // and the wall-clock time before which the Halloween loop stays paused after a crossfade.
   const songSyncRef = useRef<ActiveSongSync | null>(null);
+  // Sound-insert transitions (lib/insertTransition.ts): the one being lined up or played, and what was used last so the DJ varies it.
+  const insertRef = useRef<InsertJob | null>(null);
+  const insertMemoryRef = useRef(NO_INSERT_MEMORY);
   const songSyncStartingRef = useRef(false);
   const songSyncTriedRef = useRef<string | null>(null);
   const songSyncPlanCacheRef = useRef<{ key: string; plan: SongSyncPlan | null } | null>(null);
@@ -678,6 +724,7 @@ export function DualDeckStage() {
     nodes.gain.gain.cancelScheduledValues(now);
     nodes.gain.gain.setValueAtTime(gainValue, now);
     nodes.filter.type = "allpass";
+    nodes.filter.frequency.cancelScheduledValues(now);
     nodes.lowShelf.gain.cancelScheduledValues(now);
     nodes.lowShelf.gain.setValueAtTime(0, now);
     nodes.eqMid.gain.cancelScheduledValues(now);
@@ -2023,7 +2070,8 @@ export function DualDeckStage() {
       if (!state.isPlaying || !track || !nextTrack || !nextIsPreloadable) return;
       const activeEl = deckEl(activeId);
       if (!activeEl || !idleEl || !Number.isFinite(activeEl.duration) || activeEl.duration <= 0) return;
-      if (!shouldPreloadNext(activeEl.duration - activeEl.currentTime, activeEl.currentTime)) return;
+      const insertNeedsIt = insertRef.current?.pair === `${track.id}>${nextTrack.id}` && (insertRef.current.status === "preparing" || insertRef.current.status === "ready");
+      if (!insertNeedsIt && !shouldPreloadNext(activeEl.duration - activeEl.currentTime, activeEl.currentTime)) return;
       const url = playUrl(nextTrack);
       const pre = preloadedRef.current;
       if (pre && pre.deckId === idleId && pre.trackId === nextTrack.id && pre.url === url && idleEl.getAttribute("src") === url) return;
@@ -4314,6 +4362,292 @@ export function DualDeckStage() {
       }, Math.max(50, windowSec * 1000));
     }
 
+    // ---- Sound-insert transitions (lib/insertTransition.ts): for two songs too far apart to morph, the DJ picks a spinback, riser or echo wash and the Audio Engineer times, levels and EQs it ----
+
+    function dropInsert() {
+      insertRef.current = null;
+      useStore.getState().setInsertNote(null);
+    }
+
+    function newInsertJob(pair: string, manual: boolean, fallback: (() => void) | null = null): InsertJob {
+      return { pair, manual, fallback, status: "idle", missed: false, cut: null, ready: null };
+    }
+
+    /** The transition sounds the playing playlist may use, by style; null when there is nothing to work with (switched off, none in the library, FX slider at zero). */
+    function insertSoundsNow(state: ReturnType<typeof useStore.getState>) {
+      if (!state.songSyncInserts || !(state.fxLevel > 0)) return null;
+      const sounds = insertSoundsByStyle(getEligibleFX(state.fxLibrary, state.activePlaylistTheme === "spooky"));
+      return INSERT_STYLES.some((style) => sounds[style].length > 0) ? sounds : null;
+    }
+
+    /** This pair gets no insert: the ordinary transition takes it (at once, when Mix Now asked). */
+    function giveUpInsert(job: InsertJob): false {
+      job.status = "off";
+      job.ready = null;
+      useStore.getState().setInsertNote(null);
+      const fallback = job.fallback;
+      job.fallback = null;
+      fallback?.();
+      return false;
+    }
+
+    /** A song's audio, read only to measure how loud it is where the mix happens (not kept). Null when it can't be read: the engineer then uses a usual level. */
+    async function readForLevels(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+      const cached = mashupBufferCacheRef.current[url];
+      if (cached) return cached;
+      try {
+        const res = await fetch(url);
+        return res.ok ? await ctx.decodeAudioData(await res.arrayBuffer()) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    async function prepareInsert(job: InsertJob, track: LocalTrack, nextTrack: LocalTrack) {
+      const stale = () => insertRef.current !== job || job.status !== "preparing";
+      try {
+        const ctx = audioCtxRef.current;
+        const state = useStore.getState();
+        const sounds = insertSoundsNow(state);
+        const cut = job.cut;
+        if (!ctx || !sounds || !cut) {
+          giveUpInsert(job);
+          return;
+        }
+        const from = getAnalysis(track.id);
+        const to = getAnalysis(nextTrack.id);
+        const entry = pickEntry(to, nextTrack.durationSec);
+        const choice = chooseInsert({
+          sounds,
+          bpmFrom: from.bpm,
+          bpmTo: to.bpm,
+          cut,
+          entry,
+          energyAtCut: energyBefore(from, track.durationSec, cut.sec),
+          memory: insertMemoryRef.current,
+          quick: job.manual,
+        });
+        if (!choice) {
+          giveUpInsert(job);
+          return;
+        }
+        const [buffer, fromAudio, toAudio] = await Promise.all([
+          decodeSpookyFx(ctx, choice.sound.sourceUrl),
+          readForLevels(ctx, playUrl(track)),
+          readForLevels(ctx, playUrl(nextTrack)),
+        ]);
+        if (stale()) return;
+        const level = (audio: AudioBuffer | null, a: number, b: number) => (audio ? levelBetween(audio.getChannelData(0), audio.sampleRate, a, b) : 0);
+        const landing = entry.dropSec ?? entry.startSec;
+        const plan = engineerInsert({
+          style: choice.style,
+          cut,
+          entry,
+          bpmFrom: from.bpm,
+          bpmTo: to.bpm,
+          shape: measureSound(buffer.getChannelData(0), buffer.sampleRate),
+          levelOut: level(fromAudio, cut.sec - (8 * 4 * 60) / from.bpm, cut.sec),
+          levelIn: level(toAudio, landing, landing + 12),
+          levelInBuild: level(toAudio, entry.washSec, landing),
+        });
+        const text = describeInsert({ plan, soundName: choice.sound.name, why: choice.why, bpmFrom: from.bpm, bpmTo: to.bpm });
+        job.ready = { plan, buffer, soundId: choice.sound.id, style: choice.style, ...text };
+        job.status = "ready";
+        useStore.getState().setInsertNote(text.full);
+      } catch (err) {
+        console.warn("Sound-insert transition could not be prepared:", err);
+        if (!stale()) giveUpInsert(job);
+      }
+    }
+
+    /**
+     * Runs on the 500 ms tick. True while a sound insert owns the playing song's exit (lining up, waiting for its line, or starting), so the ordinary
+     * triggers stay out of the way; false for a pair that is close enough to morph, or one it can't serve.
+     */
+    function tryInsert(track: LocalTrack, nextTrack: LocalTrack, currentTime: number, duration: number): boolean {
+      const state = useStore.getState();
+      const pair = `${track.id}>${nextTrack.id}`;
+      if (insertRef.current && insertRef.current.pair !== pair) dropInsert();
+      const from = getAnalysis(track.id);
+      if (!insertSoundsNow(state) || state.forcedTransitionId || !isHardPair(from, getAnalysis(nextTrack.id))) {
+        if (insertRef.current) dropInsert();
+        return false;
+      }
+      const job = (insertRef.current ??= newInsertJob(pair, false));
+      if (job.status === "off") return false;
+      // A performance that was cancelled (a pause, a seek) starts over from the next good line.
+      if (job.status === "performing") {
+        job.status = "idle";
+        job.ready = null;
+        job.missed = true;
+      }
+      if (job.status === "idle") {
+        const cut = pickCut({
+          analysis: from,
+          durationSec: duration,
+          notBeforeSec: currentTime + (job.manual ? INSERT_MANUAL_LEAD_SEC : INSERT_MIN_LEAD_SEC),
+          voice: state.trackVoiceMaps[track.id],
+          soonest: job.manual || job.missed,
+        });
+        if (!cut) return giveUpInsert(job);
+        job.cut = cut;
+        job.status = "waiting";
+        state.setInsertNote(`Too far apart to morph: the DJ and Audio Engineer are lining up a sound mix into "${nextTrack.title}".`);
+      }
+      const cut = job.cut;
+      if (!cut) return giveUpInsert(job);
+      const left = cut.sec - currentTime;
+      if (job.status === "waiting") {
+        if (left > INSERT_PREP_AHEAD_SEC) return true;
+        job.status = "preparing";
+        void prepareInsert(job, track, nextTrack);
+        return true;
+      }
+      const ready = job.ready;
+      if (job.status === "preparing" || !ready) {
+        return duration - currentTime < INSERT_LAST_CHANCE_SEC ? giveUpInsert(job) : true;
+      }
+      if (left > ready.plan.armSec) return true;
+      // Too late for this line (a seek, a throttled tab, or the next song still loading): take another.
+      const incoming = incomingStateFor(nextTrack, ready.plan.in.entrySec);
+      if (left < ready.plan.armSec - ARM_MARGIN_SEC + 0.1 || (incoming && !incomingIsReady(incoming.state) && incomingIsLoading(incoming.state))) {
+        if (incoming && needsEntrySeek(incoming.state, incoming.el.currentTime)) incoming.el.currentTime = ready.plan.in.entrySec;
+        job.status = "idle";
+        job.ready = null;
+        job.missed = true;
+        return duration - currentTime < INSERT_LAST_CHANCE_SEC ? giveUpInsert(job) : true;
+      }
+      startInsert(job, nextTrack);
+      return true;
+    }
+
+    /** The performance: both decks' moves and the sound are written on the audio clock around the cut, and a short tick brings the next song's deck in on its entry point and hands the queue over. */
+    function startInsert(job: InsertJob, nextTrack: LocalTrack) {
+      const ready = job.ready;
+      const ctx = audioCtxRef.current;
+      const masterGain = masterGainRef.current;
+      const fromDeckId = activeDeckRef.current;
+      const toDeckId: DeckId = fromDeckId === "A" ? "B" : "A";
+      const fromEl = deckEl(fromDeckId);
+      const toEl = deckEl(toDeckId);
+      const fromNodes = deckNodesRef.current[fromDeckId];
+      const toNodes = deckNodesRef.current[toDeckId];
+      if (!ready || !ctx || !masterGain || !fromEl || !toEl || !fromNodes || !toNodes || transitionRef.current) return;
+      const { plan, buffer } = ready;
+
+      attachIncomingSource(toEl, toDeckId, nextTrack);
+      toEl.pause();
+      toEl.playbackRate = 1;
+      const now = ctx.currentTime;
+      const cutCtx = now + (plan.cut.sec - fromEl.currentTime) / (fromEl.playbackRate || 1);
+      applyInsert(
+        {
+          out: {
+            gain: fromNodes.gain.gain,
+            bassDb: fromNodes.lowShelf.gain,
+            highpassHz: fromNodes.filter.frequency,
+            delaySend: fromNodes.delaySend.gain,
+            delayTime: fromNodes.delay.delayTime,
+            feedback: fromNodes.delayFeedback.gain,
+          },
+          in: { gain: toNodes.gain.gain, bassDb: toNodes.lowShelf.gain },
+        },
+        plan,
+        cutCtx,
+        now
+      );
+      // after its cutoff has been set, so switching it on is not heard
+      if (plan.out.highpassHz.length > 0) fromNodes.filter.type = "highpass";
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "allpass";
+      const gain = ctx.createGain();
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(masterGain);
+      const level = plan.sound.gain * (clampFxLevel(useStore.getState().fxLevel) / FX_DEFAULT_LEVEL);
+      const soundAt = Math.max(now, cutCtx + plan.sound.atSec);
+      const late = soundAt - (cutCtx + plan.sound.atSec);
+      const playSec = Math.max(0.05, plan.sound.playSec - late);
+      gain.gain.setValueAtTime(level, soundAt);
+      gain.gain.setValueAtTime(level, soundAt + Math.max(0, playSec - plan.sound.fadeOutSec));
+      gain.gain.linearRampToValueAtTime(0, soundAt + playSec);
+      source.start(soundAt, plan.sound.offsetSec + late, playSec + 0.02);
+
+      useStore.getState().setForcedTransitionId(null);
+      useStore.getState().clearRerolledTransitionIds();
+      insertMemoryRef.current = rememberInsert(insertMemoryRef.current, ready.style, ready.soundId);
+      job.status = "performing";
+      job.manual = false;
+      job.fallback = null;
+
+      const transition: ActiveTransition = {
+        fromDeckId,
+        toDeckId,
+        startTime: performance.now(),
+        durationMs: Math.max(1, cutCtx - now + plan.endSec) * 1000,
+        tempoSync: false,
+        tempoRatioStart: 1,
+        effect: "insert",
+        category: "effects",
+        tickIntervalId: null,
+        overlayNodes: { source, gain, filter },
+        fxOverlayNodes: null,
+      };
+      transitionRef.current = transition;
+      useStore.getState().setIsTransitioning(true);
+      useStore.getState().setActiveTransitionRationale(ready.full);
+      useStore.getState().setActiveTransitionShortWhy(ready.short);
+
+      let started = false;
+      let moved = false;
+      const openCtx = cutCtx + plan.in.openSec;
+      const finish = () => {
+        if (transition.tickIntervalId != null) clearInterval(transition.tickIntervalId);
+        toEl.playbackRate = 1;
+        dropInsert();
+        completeTransition(transition);
+      };
+      const tick = () => {
+        if (transitionRef.current !== transition) {
+          if (transition.tickIntervalId != null) clearInterval(transition.tickIntervalId);
+          return;
+        }
+        const sinceCut = ctx.currentTime - cutCtx;
+        if (!useStore.getState().isPlaying) {
+          // Paused: before the cut the playing song is given back untouched; after it the next song is already the one playing.
+          if (sinceCut < 0) cancelTransition();
+          else {
+            finish();
+            useStore.setState({ isPlaying: false });
+          }
+          return;
+        }
+        const untilOpen = openCtx - ctx.currentTime;
+        if (!started && untilOpen <= plan.in.preRollSec) {
+          toEl.currentTime = Math.max(0, plan.in.entrySec - Math.max(0, untilOpen));
+          toEl.play().catch(() => {});
+          started = true;
+        } else if (started && toEl.paused && !toEl.ended) {
+          toEl.play().catch(() => {});
+        } else if (started && untilOpen > 0 && untilOpen <= plan.in.preRollSec - 0.2 && !toEl.seeking && toEl.readyState >= 2) {
+          // still silent, so putting it exactly on its mark is not heard
+          const error = toEl.currentTime - (plan.in.entrySec - untilOpen);
+          if (!moved && Math.abs(error) > PREROLL_SEEK_SEC && untilOpen > 0.5) {
+            toEl.currentTime = Math.max(0, toEl.currentTime - error);
+            moved = true;
+          } else toEl.playbackRate = prerollRate(error, untilOpen);
+        } else if (untilOpen <= 0 && toEl.playbackRate !== 1) {
+          toEl.playbackRate = 1;
+        }
+        if (sinceCut >= plan.endSec) finish();
+      };
+      transition.tickIntervalId = setInterval(tick, INSERT_TICK_MS);
+      tick();
+    }
+
     function tryAutoTransition() {
       if (transitionRef.current || mashupRef.current || loopRef.current || backspinRef.current) return;
       if (songSyncRef.current || songSyncStartingRef.current) return; // a Song Sync morph owns the exit
@@ -4339,8 +4673,17 @@ export function DualDeckStage() {
 
       const nextTrack = state.queue[0];
       if (!nextTrack) {
+        if (insertRef.current) dropInsert();
         fadeOutIfEnding(activeEl, duration, currentTime);
         return;
+      }
+
+      // A pair too far apart to morph is mixed with a sound insert (Auto-DJ, or a Mix Now that asked for it).
+      if (nextTrack.source === "local" && !activeRamp && (state.autoDjEnabled || insertRef.current?.manual)) {
+        if (tryInsert(track, nextTrack, currentTime, duration)) return;
+        if (transitionRef.current) return; // a Mix Now that fell back has just started the ordinary mix
+      } else if (insertRef.current) {
+        dropInsert();
       }
 
       if (!state.autoDjEnabled) {
@@ -4817,7 +5160,10 @@ export function DualDeckStage() {
 
       // The SYNC button: morph into the next track now (works with Auto off, too).
       if (SONG_SYNC_ENABLED && state.songSyncRequestId !== prevState.songSyncRequestId) {
-        if (!transitionRef.current && !mashupRef.current) manualSongSync(null);
+        if (!transitionRef.current && !mashupRef.current) {
+          if (insertRef.current) dropInsert();
+          manualSongSync(null);
+        }
       }
 
       if (state.mixNowRequestId === prevState.mixNowRequestId) return;
@@ -4847,6 +5193,18 @@ export function DualDeckStage() {
         applyLearningNudge(track, nextTrack, latest, activeEl?.currentTime ?? null, plan);
         startTransition(nextTrack, plan);
       };
+      // A pair too far apart to morph: Mix Now plays a sound insert on the next good line. A second press while it lines up takes the ordinary mix at once.
+      const latestState = useStore.getState();
+      if (insertRef.current?.manual && insertRef.current.status !== "off") {
+        dropInsert();
+        ordinaryMixNow();
+        return;
+      }
+      if (activeEl && insertSoundsNow(latestState) && !latestState.forcedTransitionId && isHardPair(getAnalysis(track.id), getAnalysis(nextTrack.id))) {
+        insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, ordinaryMixNow);
+        if (tryInsert(track, nextTrack, activeEl.currentTime, activeEl.duration)) return;
+        if (insertRef.current?.status === "off") return; // it gave up and has already run the ordinary mix
+      }
       // Song Sync Mode (Auto on) makes Mix Now a morph too; a pinned transition, or nothing to morph, keeps the ordinary mix.
       if (SONG_SYNC_ENABLED && state.songSyncAuto && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
         manualSongSync(ordinaryMixNow);
@@ -4944,7 +5302,7 @@ export function DualDeckStage() {
       elA?.removeEventListener("ended", onEndedA);
       elB?.removeEventListener("ended", onEndedB);
     };
-  }, [cancelLoop, cancelSongSync, cancelTempoRamp, deckEl, resetDeckNodes, stopOverlayNodes, releaseManualLoop]);
+  }, [cancelLoop, cancelSongSync, cancelTempoRamp, cancelTransition, deckEl, resetDeckNodes, stopOverlayNodes, releaseManualLoop]);
 
   // External track changes (library/queue click, next/previous, playlist
   // play) land here. Transitions we drive ourselves already have the new
