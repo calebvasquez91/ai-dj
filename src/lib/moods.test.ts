@@ -27,6 +27,18 @@ describe("trackFeel", () => {
     expect(trackFeel(track("a", { bpm: 90 } as Partial<Track>), analysis(120, 0.9, true))).toEqual({ bpm: 90, energy: null });
   });
 
+  it("knows the tempo of a song nobody has played from its tag or a hand edit", () => {
+    expect(trackFeel(track("a", { fileTags: { bpm: 128 } }), undefined)).toEqual({ bpm: 128, energy: null });
+    expect(trackFeel(track("a", { fileTags: { bpm: 128 }, handSet: { bpm: 100 } }), undefined)).toEqual({ bpm: 100, energy: null });
+    expect(tracksForMood([track("a", { fileTags: { bpm: 128 } })], {}, "party")).toHaveLength(1);
+  });
+
+  it("does not call a song slow on a half-speed tag alone", () => {
+    expect(trackFeel(track("a", { fileTags: { bpm: 64 } }), undefined).bpm).toBeNull();
+    expect(trackFeel(track("a", { fileTags: { bpm: 64 } }), analysis(64, 0.5)).bpm).toBeNull();
+    expect(trackFeel(track("a", { fileTags: { bpm: 64 } }), analysis(128.2, 0.5)).bpm).toBe(128.2);
+  });
+
   it("falls back to the local track's own BPM, and has none for a YouTube track", () => {
     expect(trackFeel(track("a", { bpm: 100 } as Partial<Track>), undefined)).toEqual({ bpm: 100, energy: null });
     expect(trackFeel({ ...track("y"), source: "youtube", youtubeVideoId: "v" } as Track, undefined)).toEqual({ bpm: null, energy: null });

@@ -386,7 +386,7 @@ async function reanalyzeTrack(track: LocalTrack): Promise<string> {
   const before = saved ? `${saved.bpm.toFixed(1)} BPM at ${saved.bpmConfidence.toFixed(2)}` : "nothing saved";
   try {
     const pinned = pinnedTempo(track);
-    const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl, { taggedBpm: pinned }), REANALYSIS_TIMEOUT_MS, "Re-analysis");
+    const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl, { sources: track }), REANALYSIS_TIMEOUT_MS, "Re-analysis");
     const after = `${fresh.bpm.toFixed(1)} BPM at ${fresh.bpmConfidence.toFixed(2)}`;
     if (fresh.fallback) {
       if (pinned != null) store.setTrackSongMap(track.id, fresh.songMap ?? null);

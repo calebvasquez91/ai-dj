@@ -803,14 +803,15 @@ export function buildSongMap(
 }
 
 /**
- * `measured` is the map at the tempo the audio itself suggests. `playback` is the one to mix with: the same map, unless `taggedBpm` (the file's own tag)
- * is a different tempo, in which case its beats are tracked at the tag's tempo instead. The audio's features are computed once for both.
+ * `measured` is the map at the tempo the audio itself suggests. `playback` is the one to mix with: the same map, unless `playbackBpm`, asked once the
+ * measured map is known, names a different tempo (a file tag's, or one set by hand), in which case the beats are tracked at that tempo instead. The
+ * audio's features are computed once for both.
  */
 export function buildSongMaps(
   samples: Float32Array,
   sampleRate: number,
   durationSec: number,
-  options: { minDurationSec?: number; taggedBpm?: number } = {}
+  options: { minDurationSec?: number; playbackBpm?: (measured: SongMap | null) => number | undefined } = {}
 ): { measured: SongMap | null; playback: SongMap | null } {
   const nothing = { measured: null, playback: null };
   if (durationSec < (options.minDurationSec ?? MIN_DURATION_SEC) || samples.length < sampleRate * 4) return nothing;
@@ -821,9 +822,9 @@ export function buildSongMaps(
   // A low tempoConfidence is NOT a reason to discard the map: it is carried in the output, and isPhraseGridTrustworthy
   // is the gate callers use. Only "no tempo at all" returns null.
   const measured = tempo ? mapAtTempo(features, tempo.bpm, durationSec) : null;
-  const tagged = options.taggedBpm;
-  if (tagged == null || !(tagged > 0) || (measured && sameTempo(measured.bpm, tagged))) return { measured, playback: measured };
-  return { measured, playback: mapAtTempo(features, tagged, durationSec) };
+  const wanted = options.playbackBpm?.(measured);
+  if (wanted == null || !(wanted > 0) || (measured && sameTempo(measured.bpm, wanted))) return { measured, playback: measured };
+  return { measured, playback: mapAtTempo(features, wanted, durationSec) };
 }
 
 /** The song map with beats tracked at `tempoBpm`; null when too few beats can be placed. */

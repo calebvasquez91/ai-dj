@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handSetFields, holdsNoMeasurement, manualSourceFor, mixedTempoKey, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
+import { chooseTempo, feelTempo, handSetFields, holdsNoMeasurement, manualSourceFor, mixedTempoKey, tempoKeySourcesOf, titleNamesTwoTempos, type TempoKeyColumns } from "@/lib/songTempoKey";
 
 const song = (over: Partial<TempoKeyColumns> = {}): TempoKeyColumns => ({
   title: "Song (Clean)",
@@ -105,5 +105,31 @@ describe("mixedTempoKey", () => {
 
   it("leaves the tempo tag of a tempo-change edit alone", () => {
     expect(mixedTempoKey(stored({ title: "Song (Transition 120-104)" })).bpm).toBe(85);
+  });
+});
+
+describe("a tag that may be counted at half speed", () => {
+  const read = (bpm: number, bpmConfidence = 0.7) => ({ bpm, bpmConfidence, fallback: false });
+
+  it("keeps a trusted measurement at double a slow tag, so bars are not counted twice as long", () => {
+    expect(chooseTempo(read(128.2), { fileTags: { bpm: 64 } })).toMatchObject({ bpm: 128.2, from: "measured" });
+    expect(mixedTempoKey({ ...song({ bpm: 128.2, tagBpm: 64 }), bpmConfidence: 0.7, keyConfidence: 0.6 }).bpm).toBe(128.2);
+  });
+
+  it("takes the tag over a double that is unsure, over a double of a tag that is not slow, and over half the tag", () => {
+    expect(chooseTempo(read(128, 0.2), { fileTags: { bpm: 64 } })?.bpm).toBe(64);
+    expect(chooseTempo(read(180), { fileTags: { bpm: 90 } })?.bpm).toBe(90);
+    expect(chooseTempo(read(64), { fileTags: { bpm: 128 } })?.bpm).toBe(128);
+    expect(chooseTempo(read(128), { handSet: { bpm: 64 } })?.bpm).toBe(64);
+  });
+
+  it("says nothing about how lively the song is when only the tag says it", () => {
+    expect(feelTempo(64, { fileTags: { bpm: 64 } })).toBeNull();
+    expect(feelTempo(128.2, { fileTags: { bpm: 64 } })).toBe(128.2);
+    expect(feelTempo(70.3, { fileTags: { bpm: 70 } })).toBe(70.3);
+    expect(feelTempo(90, { fileTags: { bpm: 90 } })).toBe(90);
+    expect(feelTempo(64, { handSet: { bpm: 64 } })).toBe(64);
+    expect(feelTempo(64, {})).toBe(64);
+    expect(feelTempo(null, { fileTags: { bpm: 64 } })).toBeNull();
   });
 });

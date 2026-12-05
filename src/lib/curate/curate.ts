@@ -6,6 +6,7 @@
  */
 import { genresOfTrack } from "@/lib/genreLibrary";
 import { camelotCompatibility } from "@/lib/camelot";
+import { feelTempo } from "@/lib/songTempoKey";
 import { ARC_KEY_WEIGHT, estimateEnergies, orderByEnergyArc } from "@/lib/curate/energyArc";
 import { PROFILES, type EnergyArc, type EventProfile } from "@/lib/curate/profiles";
 import { profileOf, selectTracks, shortfallOf, type Selection, type Shortfall } from "@/lib/curate/select";
@@ -121,7 +122,7 @@ export function finishCuration(inputs: CurationInputs, selection: Selection): Cu
   const { spec, library, bpmOf, camelotOf, loudnessOf, seed = 0, genreFlowWeight = 0 } = inputs;
   const profile = profileOf(spec);
   const arc: EnergyArc = spec.energyArc ?? profile?.energyArc ?? PROFILES.open.energyArc;
-  const energies = estimateEnergies(selection.chosen.map((c) => ({ id: c.track.id, loudness: loudnessOf?.(c.track.id) ?? null, bpm: c.bpm, genre: genresOfTrack(c.track)[0]?.genre })));
+  const energies = estimateEnergies(selection.chosen.map((c) => ({ id: c.track.id, loudness: loudnessOf?.(c.track.id) ?? null, bpm: feelTempo(c.bpm, c.track), genre: genresOfTrack(c.track)[0]?.genre })));
   const order = orderByEnergyArc(
     selection.chosen.map((c) => ({ id: c.track.id, energy: energies.get(c.track.id) ?? 0.5, bpm: c.bpm, genre: genresOfTrack(c.track)[0]?.genre, camelot: camelotOf?.(c.track) ?? null })),
     arc,

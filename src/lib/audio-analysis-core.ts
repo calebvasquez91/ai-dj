@@ -25,6 +25,7 @@
 import { buildSongMaps, type SongMap } from "@/lib/song-map";
 import { bestTempoRatio } from "@/lib/tempoRatio";
 import { PITCH_CLASSES, camelotForKey } from "@/lib/camelot";
+import { chooseTempo, type TempoKeySources, type TempoReadingLike } from "@/lib/songTempoKey";
 
 // The Camelot helpers moved to lib/camelot.ts (so the admin page can use them without this module); still exported from here for existing imports.
 export { camelotForKey };
@@ -551,10 +552,11 @@ export function analyzeSamples(
   durationSec: number,
   /**
    * `songMap: false` skips the song map (the main-thread fallback does, so a slow device that already timed out in the worker doesn't block the UI for
-   * longer). The result's songMap is then undefined. `taggedBpm` is the tempo in the file's own tag: the returned song map tracks beats at it. The
-   * returned tempo and confidence are still the measurement (lib/fileTagAnalysis.ts lays the tag over them), so a tag is never saved as one.
+   * longer). The result's songMap is then undefined. `sources` is what the file's tags and the admin say about the song: the returned song map tracks
+   * beats at the tempo that will be mixed with (lib/songTempoKey.ts chooseTempo). The returned tempo and confidence are still the measurement
+   * (lib/fileTagAnalysis.ts lays the others over them), so a tag is never saved as one.
    */
-  options: { songMap?: boolean; taggedBpm?: number } = {}
+  options: { songMap?: boolean; sources?: TempoKeySources } = {}
 ): TrackAnalysis {
   const envelope = computeEnergyEnvelope(samples, sampleRate);
   const envelopeRateHz = 1 / ENVELOPE_HOP_SEC;
@@ -569,12 +571,18 @@ export function analyzeSamples(
   const buildDropPairs = findBuildDropPairs(envelope, envelopeRateHz);
   const waveformPeaks = downsampleForWaveform(envelope);
   const { key, confidence: keyConfidence } = estimateKey(samples, sampleRate, durationSec);
+  /** The measurement this run reports, given the song map it found. */
+  const readingWith = (map: SongMap | null): TempoReadingLike => {
+    const { bpm, confidence } = reconcileTempo(simpleTempo, map);
+    const fallback = confidence < MIN_TEMPO_CONFIDENCE;
+    return { bpm: fallback ? FALLBACK_BPM : bpm, bpmConfidence: confidence, fallback };
+  };
   // The song map is an extra: if it throws for any reason the rest of the analysis must still be returned.
   let songMap: SongMap | null | undefined = options.songMap === false ? undefined : null;
   let measuredMap: SongMap | null = null;
   if (options.songMap !== false) {
     try {
-      const maps = buildSongMaps(samples, sampleRate, durationSec, { taggedBpm: options.taggedBpm });
+      const maps = buildSongMaps(samples, sampleRate, durationSec, { playbackBpm: (map) => chooseTempo(readingWith(map), options.sources ?? {})?.bpm });
       measuredMap = maps.measured;
       songMap = maps.playback;
     } catch {
@@ -582,12 +590,11 @@ export function analyzeSamples(
     }
   }
 
-  const { bpm: rawBpm, confidence: bpmConfidence } = reconcileTempo(simpleTempo, measuredMap);
-  const usableBpm = bpmConfidence >= MIN_TEMPO_CONFIDENCE ? rawBpm : FALLBACK_BPM;
+  const reading = readingWith(measuredMap);
 
   return {
-    bpm: usableBpm,
-    bpmConfidence,
+    bpm: reading.bpm,
+    bpmConfidence: reading.bpmConfidence,
     beatGridOffsetSec,
     energyOnsetSec,
     key,
@@ -597,7 +604,7 @@ export function analyzeSamples(
     dropAtSec,
     buildDropPairs,
     waveformPeaks,
-    fallback: bpmConfidence < MIN_TEMPO_CONFIDENCE,
+    fallback: reading.fallback,
     songMap,
   };
 }

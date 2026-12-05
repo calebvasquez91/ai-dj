@@ -5,6 +5,8 @@
  * (slow and quiet is Chill, fast is Workout), not a measurement of anything.
  */
 import type { TrackAnalysis } from "@/lib/audio-analysis-core";
+import { listedTempoKey } from "@/lib/fileTagAnalysis";
+import { feelTempo } from "@/lib/songTempoKey";
 import type { Track } from "@/types/music";
 
 export type Mood = "energize" | "chill" | "workout" | "party";
@@ -31,13 +33,13 @@ export function meanPeak(peaks: readonly number[] | undefined): number | null {
 }
 
 /**
- * A track's tempo and loudness: from its real analysis when it has one, else the BPM stored on a local track; loudness is
- * only known from an analysis. An analysis that fell back to the neutral default (fallback) is not trusted.
+ * A track's tempo and loudness: the tempo from its real analysis when it has one, else from its file's tag or a hand edit, else the BPM stored on a local
+ * track; a slow tempo only the tag says is left unknown (lib/songTempoKey.ts feelTempo). Loudness is only known from an analysis. An analysis that fell
+ * back to the neutral default (fallback) is not trusted.
  */
 export function trackFeel(track: Track, analysis: TrackAnalysis | undefined): TrackFeel {
   const analysed = analysis != null && !analysis.fallback;
-  const bpm = analysed ? analysis.bpm : track.source === "local" ? (track.bpm ?? null) : null;
-  return { bpm: bpm != null && bpm > 0 ? bpm : null, energy: analysed ? meanPeak(analysis.waveformPeaks) : null };
+  return { bpm: feelTempo(listedTempoKey(track, analysis).bpm, track), energy: analysed ? meanPeak(analysis.waveformPeaks) : null };
 }
 
 const TAG_MOODS: Record<string, Mood> = {

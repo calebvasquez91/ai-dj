@@ -10,6 +10,8 @@ import type { FileTags, HandSet } from "@/types/music";
 export const FILE_TAG_CONFIDENCE = 0.9;
 /** A value the admin set by hand. */
 export const HAND_SET_CONFIDENCE = 1;
+/** A tagged tempo under this may be counted at half speed (64 for a 128 song, as DJ pools often do), or the song may simply be that slow. */
+export const HALF_TIME_TAG_BELOW = 80;
 
 // Track.bpmSource values that mark what the admin set by hand (Music catalog). The app's own re-analysis leaves those alone.
 /** Both the tempo and the key. */
@@ -96,19 +98,35 @@ export interface TempoReadingLike {
 
 export type TempoChoice = { bpm: number; confidence: number; from: "hand" | "tag" | "measured" };
 
+/** True when a measured tempo says what the tag says: the same tempo, or double a tag that may be counted at half speed. */
+function agreesWithTag(measuredBpm: number, tag: number): boolean {
+  return sameTempo(measuredBpm, tag) || (tag < HALF_TIME_TAG_BELOW && sameTempo(measuredBpm, tag * 2));
+}
+
 /**
  * The tempo to mix with, or null when neither a hand edit nor a tag has a say (the measurement then stands as it is). A trusted measurement that agrees
- * with the tag is kept, trusted as far as the tag: tags are often rounded to whole numbers, and the beat grid was measured from the audio.
+ * with the tag is kept, trusted as far as the tag: tags are often rounded to whole numbers, and the beat grid was measured from the audio. A measurement
+ * at double a half-speed tag agrees too, and is kept so that bars are not counted twice as long.
  */
 export function chooseTempo(measured: TempoReadingLike | null, sources: TempoKeySources): TempoChoice | null {
   const hand = sources.handSet?.bpm;
   if (hand != null) return { bpm: hand, confidence: HAND_SET_CONFIDENCE, from: "hand" };
   const tag = sources.fileTags?.bpm;
   if (tag == null) return null;
-  if (measured && !measured.fallback && measured.bpmConfidence >= MIN_TEMPO_CONFIDENCE_FOR_TRUST && sameTempo(measured.bpm, tag)) {
+  if (measured && !measured.fallback && measured.bpmConfidence >= MIN_TEMPO_CONFIDENCE_FOR_TRUST && agreesWithTag(measured.bpm, tag)) {
     return { bpm: measured.bpm, confidence: Math.max(measured.bpmConfidence, FILE_TAG_CONFIDENCE), from: "measured" };
   }
   return { bpm: tag, confidence: FILE_TAG_CONFIDENCE, from: "tag" };
+}
+
+/**
+ * The tempo to judge how lively a song is by (Create with DJ's energy, Home's moods): `bpm`, or null for a slow one that only the file's tag says. That
+ * may be a fast song counted at half speed or a truly slow one, and the number cannot tell which, so the song is judged by what else is known. Matching
+ * one tempo with another is unaffected: it allows for half and double time.
+ */
+export function feelTempo(bpm: number | null, sources: TempoKeySources): number | null {
+  const tag = sources.fileTags?.bpm;
+  return tag != null && tag < HALF_TIME_TAG_BELOW && bpm === tag ? null : bpm;
 }
 
 export type KeyChoice = { key: string | null; camelotKey: string | null; confidence: number; from: "hand" | "tag" };

@@ -13,6 +13,7 @@ export {
   camelotForKey,
 } from "@/lib/audio-analysis-core";
 import { analyzeSamples, type TrackAnalysis } from "@/lib/audio-analysis-core";
+import type { TempoKeySources } from "@/lib/songTempoKey";
 import { callWorker } from "@/lib/workerCall";
 
 function mixToMono(buffer: AudioBuffer): Float32Array {
@@ -146,7 +147,7 @@ function analyzeSamplesInWorker(
   samples: Float32Array,
   sampleRate: number,
   durationSec: number,
-  taggedBpm?: number
+  sources?: TempoKeySources
 ): Promise<TrackAnalysis | null> {
   const worker = getAnalysisWorker();
   if (!worker) return Promise.resolve(null);
@@ -157,14 +158,14 @@ function analyzeSamplesInWorker(
   const samplesCopy = samples.slice();
   return callWorker<TrackAnalysis>(
     worker,
-    { samples: samplesCopy, sampleRate, durationSec, taggedBpm },
+    { samples: samplesCopy, sampleRate, durationSec, sources },
     [samplesCopy.buffer],
     WORKER_ANALYSIS_TIMEOUT_MS
   );
 }
 
-/** Browser-only: decodes a track URL and runs the analysis core on its samples (in a Web Worker when available, WASM when available, JS otherwise). `taggedBpm`: the tempo in the file's own tag, which the worker's song map tracks beats at. */
-export async function analyzeTrackFromUrl(url: string, options: { taggedBpm?: number } = {}): Promise<TrackAnalysis> {
+/** Browser-only: decodes a track URL and runs the analysis core on its samples (in a Web Worker when available, WASM when available, JS otherwise). `sources`: the song's file tags and hand-set values, for the tempo the worker's song map tracks beats at. */
+export async function analyzeTrackFromUrl(url: string, options: { sources?: TempoKeySources } = {}): Promise<TrackAnalysis> {
   const AudioContextCtor =
     window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioContextCtor();
@@ -173,7 +174,8 @@ export async function analyzeTrackFromUrl(url: string, options: { taggedBpm?: nu
     const arrayBuffer = await res.arrayBuffer();
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
     const samples = mixToMono(audioBuffer);
-    const workerResult = await analyzeSamplesInWorker(samples, audioBuffer.sampleRate, audioBuffer.duration, options.taggedBpm);
+    const { fileTags, handSet } = options.sources ?? {};
+    const workerResult = await analyzeSamplesInWorker(samples, audioBuffer.sampleRate, audioBuffer.duration, { fileTags, handSet });
     if (workerResult) return workerResult;
     const wasmResult = await tryAnalyzeSamplesWasm(samples, audioBuffer.sampleRate, audioBuffer.duration);
     // No song map here: the worker (which has it) already failed or timed out, and this runs on the main thread.

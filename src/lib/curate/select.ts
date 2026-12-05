@@ -12,6 +12,7 @@
 import { GENRES } from "@/lib/genres";
 import { genresOfTrack } from "@/lib/genreLibrary";
 import { bestTempoRatio } from "@/lib/tempoRatio";
+import { feelTempo } from "@/lib/songTempoKey";
 import { eligibleTracks, explicitStatusOf, type EligibleResult } from "@/lib/curate/eligibility";
 import { DEFAULT_TARGET_MINUTES, type CurationSpec } from "@/lib/curate/spec";
 import { PROFILES, type EventProfile } from "@/lib/curate/profiles";
@@ -122,11 +123,11 @@ export function scoreTrack(track: Track, bpm: number | null, spec: CurationSpec,
     if (bpm != null) tempoScored = true;
   }
 
-  // A mood that implies an energy (pump up: high, rainy day: low) prefers songs whose rough energy fits: from the tempo when it is known, else the genre. A song with neither is
+  // A mood that implies an energy (pump up: high, rainy day: low) prefers songs whose rough energy fits: from the tempo when it is known (and says something, lib/songTempoKey.ts feelTempo), else the genre. A song with neither is
   // neutral, not marked down. (The song-list suggestions turn this off: they have the list's own energy and apply it themselves.)
   const energyTarget = options.useEnergy === false ? null : moodEnergyTarget(spec.moods);
   if (energyTarget != null) {
-    const rough = proxyEnergy(tempoScored ? null : bpm, genresOfTrack(track)[0]?.genre);
+    const rough = proxyEnergy(tempoScored ? null : feelTempo(bpm, track), genresOfTrack(track)[0]?.genre);
     parts.push({ weight: WEIGHTS.energy, value: rough == null ? 0.5 : Math.max(0, 1 - Math.abs(rough - energyTarget) / ENERGY_FIT_SPAN) });
   }
 

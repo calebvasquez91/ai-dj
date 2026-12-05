@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { fallbackAnalysis, type TrackAnalysis } from "@/lib/audio-analysis-core";
+import { withFileTags } from "@/lib/fileTagAnalysis";
+import type { SongMap } from "@/lib/song-map";
 import { analysesStored, pickNextAnalysisJob, tempoChanged, upgradeReplacesSaved, type JobAnalysis, type JobTrack } from "./analysisJobs";
 
 const local = (id: string): JobTrack => ({ id, source: "local" });
@@ -97,16 +100,30 @@ describe("pickNextAnalysisJob", () => {
 });
 
 describe("upgradeReplacesSaved", () => {
-  const saved = { bpm: 100, bpmConfidence: 1 };
-  const fresh = { bpm: 124, bpmConfidence: 0.8 };
+  const real = (over: Partial<TrackAnalysis>): TrackAnalysis => ({ ...fallbackAnalysis(), waveformPeaks: [0.5], fallback: false, songMap: {} as SongMap, ...over });
+  const saved = real({ bpm: 100, bpmConfidence: 1 });
+  const fresh = real({ bpm: 124, bpmConfidence: 0.8 });
 
-  it("replaces a saved measurement the fresh run disagrees with", () => {
+  it("replaces a saved measurement the fresh run disagrees with, when that run has a beat map", () => {
     expect(upgradeReplacesSaved(saved, fresh, undefined)).toBe(true);
     expect(upgradeReplacesSaved(fresh, fresh, undefined)).toBe(false);
+    expect(upgradeReplacesSaved(saved, { ...fresh, songMap: null }, undefined)).toBe(false);
+  });
+
+  it("compares measurements, not a tag laid over the saved one", () => {
+    expect(upgradeReplacesSaved(withFileTags(fresh, { fileTags: { bpm: 90 } }), fresh, undefined)).toBe(false);
   });
 
   it("leaves a song whose tempo was set by hand: the saved number is not a measurement to compare with", () => {
     expect(upgradeReplacesSaved(saved, fresh, 100)).toBe(false);
+  });
+
+  it("replaces the stand-in of a failed analysis with any real reading, a weak tempo or no beat map included", () => {
+    const standIn = { ...fallbackAnalysis(), fallback: false };
+    const weak = real({ bpm: 120, bpmConfidence: 0.05, fallback: true, songMap: null });
+    expect(upgradeReplacesSaved(standIn, weak, undefined)).toBe(true);
+    expect(upgradeReplacesSaved(withFileTags(standIn, { fileTags: { bpm: 95 } }), weak, undefined)).toBe(true);
+    expect(upgradeReplacesSaved(standIn, fallbackAnalysis(), undefined)).toBe(false);
   });
 });
 
