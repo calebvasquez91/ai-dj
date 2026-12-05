@@ -45,7 +45,7 @@ import {
   type AmbientDuckState,
 } from "@/lib/layerMix";
 import { BoundedCache } from "@/lib/boundedCache";
-import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, tempoChanged } from "@/lib/analysisJobs";
+import { ANALYSIS_JOB_TIMEOUT_MS, analysesStored, pickNextAnalysisJob, upgradeReplacesSaved } from "@/lib/analysisJobs";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
@@ -900,11 +900,12 @@ export function DualDeckStage() {
     const state = useStore.getState();
     analyzingIdRef.current = track.id;
     if (kind === "fresh") state.startAnalyzing(track.id);
-    const run = withTimeout(analyzeTrackFromUrl(track.sourceUrl), ANALYSIS_JOB_TIMEOUT_MS, "Track analysis");
+    const run = withTimeout(analyzeTrackFromUrl(track.sourceUrl, { sources: track }), ANALYSIS_JOB_TIMEOUT_MS, "Track analysis");
     // An "upgrade" adds the song map (src/lib/song-map.ts), silently — the server can't store one yet — and keeps the
     // persisted numbers as they are, except the tempo: analyses saved before the song map's tempo estimator was used
     // read most 120 BPM tracks as 60, so when the fresh run disagrees the whole fresh analysis replaces it (and is
-    // cached server-side). `songMap: null` means "tried, nothing usable", so it isn't retried; left undefined
+    // cached server-side; never for a tempo set by hand). The empty stand-in of a failed analysis is replaced by any
+    // real reading (lib/analysisJobs.ts upgradeReplacesSaved). `songMap: null` means "tried, nothing usable", so it isn't retried; left undefined
     // (WASM/fallback paths, or a failure) it would read as "never tried" and loop on the same track.
     const settled =
       kind === "upgrade"
@@ -912,7 +913,7 @@ export function DualDeckStage() {
             .then((fresh) => {
               const state = useStore.getState();
               const saved = state.trackAnalysis[track.id];
-              if (fresh.songMap && saved && tempoChanged(saved, fresh)) state.setTrackAnalysis(track.id, fresh);
+              if (saved && upgradeReplacesSaved(saved, fresh, track.handSet?.bpm)) state.setTrackAnalysis(track.id, { ...fresh, songMap: fresh.songMap ?? null });
               else state.setTrackSongMap(track.id, fresh.songMap ?? null);
             })
             .catch(() => useStore.getState().setTrackSongMap(track.id, null))

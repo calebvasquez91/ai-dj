@@ -18,6 +18,7 @@
 import type { DjSetMode } from "@/lib/mix-engine";
 import { extractJsonObject } from "@/lib/json-extract";
 import type { CandidateSyncSummary } from "@/lib/syncEngine";
+import { bestTempoRatio } from "@/lib/tempoRatio";
 
 export interface AiNextTrackCandidate {
   id: string;
@@ -73,7 +74,7 @@ export const DJ_MODE_DESCRIPTIONS: Record<DjSetMode, string> = {
 export const AI_CANDIDATE_CAP = 60;
 
 const SYSTEM_PROMPT =
-  "You are an AI DJ. Given the current track and the remaining unplayed tracks, choose the single best next track for a seamless mix. Consider BPM compatibility (prefer within 6 BPM or exact double/half), key compatibility (same key, relative major/minor, or adjacent on the circle of fifths), energy arc (build, sustain, or release depending on DJ board energy setting), and the active mix mode. Each candidate has hasRealAnalysis: true (real per-track BPM/key/energy detection) or false (a rough metadata-based or estimated guess, less trustworthy) — when two candidates are otherwise close, prefer the one with hasRealAnalysis: true. Each candidate also has stems: \"ready\" when its isolated vocal stem has been separated (so a vocal-layering transition into it is possible) and engineerStemScore, the audio engineer's 0-100 rating of how well the track suits stem treatment — when candidates are otherwise close, prefer one with stems ready, and say so in transitionNote. Each candidate may also have sync, the sync engine's verdict on mixing it after the current track: bpmStrategy (exact = same tempo grid, stretch = the engine time-stretches it by stretchPercent, halftime/doubletime = half/double-tempo fit, freeform = tempos can't be reconciled so a long masked fade is needed), keyCompatibility (perfect, compatible, tension, clash, unknown) and suggestedPitchShiftSemitones (what would fix the key; the player does NOT pitch-shift, so a non-zero value marks a key problem it cannot fix). When candidates are otherwise close prefer exact or stretch tempo and perfect or compatible keys over freeform, tension or clash — a different track with better sync beats one with a key clash. Make recommendedCrossfadeSeconds longer (up to 30) for tension, clash or freeform pairs and shorter for perfect or compatible ones. Write transitionNote as one sentence about the mix: name the tempo stretch when there is one, but never claim a pitch or key shift (none is applied), e.g. 'Stretching Solar Drift -3.2% onto Midnight Pulse's tempo for a clean blend.' Return only a JSON object: { trackId: string, transitionNote: string, recommendedCrossfadeSeconds: number }";
+  "You are an AI DJ. Given the current track and the remaining unplayed tracks, choose the single best next track for a seamless mix. Consider BPM compatibility (prefer within 6 BPM or exact double/half), key compatibility (same key, relative major/minor, or adjacent on the circle of fifths), energy arc (build, sustain, or release depending on DJ board energy setting), and the active mix mode. A bpm under 80 may be a faster song counted at half speed (64 for 128), so never read it as a sign of low energy on its own. Each candidate has hasRealAnalysis: true (real per-track BPM/key/energy detection) or false (a rough metadata-based or estimated guess, less trustworthy) — when two candidates are otherwise close, prefer the one with hasRealAnalysis: true. Each candidate also has stems: \"ready\" when its isolated vocal stem has been separated (so a vocal-layering transition into it is possible) and engineerStemScore, the audio engineer's 0-100 rating of how well the track suits stem treatment — when candidates are otherwise close, prefer one with stems ready, and say so in transitionNote. Each candidate may also have sync, the sync engine's verdict on mixing it after the current track: bpmStrategy (exact = same tempo grid, stretch = the engine time-stretches it by stretchPercent, halftime/doubletime = half/double-tempo fit, freeform = tempos can't be reconciled so a long masked fade is needed), keyCompatibility (perfect, compatible, tension, clash, unknown) and suggestedPitchShiftSemitones (what would fix the key; the player does NOT pitch-shift, so a non-zero value marks a key problem it cannot fix). When candidates are otherwise close prefer exact or stretch tempo and perfect or compatible keys over freeform, tension or clash — a different track with better sync beats one with a key clash. Make recommendedCrossfadeSeconds longer (up to 30) for tension, clash or freeform pairs and shorter for perfect or compatible ones. Write transitionNote as one sentence about the mix: name the tempo stretch when there is one, but never claim a pitch or key shift (none is applied), e.g. 'Stretching Solar Drift -3.2% onto Midnight Pulse's tempo for a clean blend.' Return only a JSON object: { trackId: string, transitionNote: string, recommendedCrossfadeSeconds: number }";
 
 // The originally-specified "claude-sonnet-4-20250514" 404s on the current
 // Anthropic API (confirmed in production logs — not_found_error) — that
@@ -82,7 +83,7 @@ const MODEL = "claude-sonnet-5";
 const ANTHROPIC_TIMEOUT_MS = 8000;
 const DEFAULT_FALLBACK_CROSSFADE_SEC = 8;
 
-/** Bare-minimum "playback never stops" fallback (used both server-side, when the Claude call itself fails/times out, and client-side, if the request to our own route fails outright) — picks the unplayed candidate with the closest BPM to the current track. Ties/no-bpm-data favor array order, which is fine: this only ever runs when there's no richer signal to reason about. */
+/** Bare-minimum "playback never stops" fallback (used both server-side, when the Claude call itself fails/times out, and client-side, if the request to our own route fails outright) — picks the unplayed candidate with the closest BPM to the current track, counting half and double time as the same tempo (a file tag may count a 128 song as 64). Ties/no-bpm-data favor array order, which is fine: this only ever runs when there's no richer signal to reason about. */
 export function pickByBpmProximity(
   current: Pick<AiNextTrackCandidate, "bpm">,
   candidates: AiNextTrackCandidate[]
@@ -91,8 +92,11 @@ export function pickByBpmProximity(
   let best = candidates[0];
   let bestDelta = Infinity;
   for (const candidate of candidates) {
+    // 0 is no reading either, and bestTempoRatio would call it a perfect match.
     const delta =
-      current.bpm != null && candidate.bpm != null ? Math.abs(candidate.bpm - current.bpm) : Number.MAX_SAFE_INTEGER;
+      current.bpm != null && current.bpm > 0 && candidate.bpm != null && candidate.bpm > 0
+        ? Math.abs(bestTempoRatio(current.bpm, candidate.bpm) - 1)
+        : Number.MAX_SAFE_INTEGER;
     if (delta < bestDelta) {
       bestDelta = delta;
       best = candidate;

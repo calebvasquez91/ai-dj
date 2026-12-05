@@ -37,6 +37,16 @@ describe("pickByBpmProximity", () => {
     });
   });
 
+  it("counts half and double time as the same tempo", () => {
+    // A song tagged at half speed (64 for 128) after a 128 song, and the other way round.
+    expect(pickByBpmProximity({ bpm: 128 }, [candidate("a", 95), candidate("b", 64)]).trackId).toBe("b");
+    expect(pickByBpmProximity({ bpm: 64 }, [candidate("a", 95), candidate("b", 128)]).trackId).toBe("b");
+  });
+
+  it("does not read a bpm of 0 as a match", () => {
+    expect(pickByBpmProximity({ bpm: 128 }, [candidate("a", 0), candidate("b", 95)]).trackId).toBe("b");
+  });
+
   it("falls back to the first candidate when nothing has bpm data", () => {
     const candidates = [candidate("a", null), candidate("b", null)];
     expect(pickByBpmProximity({ bpm: null }, candidates).trackId).toBe("a");
@@ -92,6 +102,7 @@ describe("pickNextTrackWithAI", () => {
     expect(sent.remainingUnplayedTracks[1].sync).toEqual(synced.sync);
     expect(body.system).toMatch(/sync engine/);
     expect(body.system).toMatch(/suggestedPitchShiftSemitones/);
+    expect(body.system).toMatch(/counted at half speed/);
   });
 
   it("strips a markdown code fence around the JSON response", async () => {

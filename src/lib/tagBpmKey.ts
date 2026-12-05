@@ -1,5 +1,6 @@
 // The BPM and key a song's own file tags carry (ID3 TBPM / TKEY), as they are stored in Track.tagBpm / tagKey / tagCamelotKey (prisma/tag-bpm-key.sql). Pure: it
-// only judges the raw tag values the tag reader gives (music-metadata's common.bpm and common.key); reading the files and writing the rows is the backfill's job.
+// only judges the raw tag values the tag reader gives (music-metadata's common.bpm and common.key); reading the files (lib/genre/fileTagReader.ts) and writing
+// the rows happen at upload.
 import { MAX_BPM, MIN_BPM, parseKeyInput } from "@/lib/adminMusic";
 
 /** A tag BPM as a stored number: a finite value from 40 to 300 (a year, or a half-time reading such as 37, is rejected), to two decimals. Null otherwise. */

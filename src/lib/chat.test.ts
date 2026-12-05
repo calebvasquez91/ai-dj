@@ -38,6 +38,14 @@ describe("buildChatContext", () => {
   });
 });
 
+describe("buildChatContext for a song nobody has played", () => {
+  it("gives the tempo and key its file's tags carry, a slow one as tagged", () => {
+    const ctx = buildChatContext(track("a", { fileTags: { bpm: 128, key: "A minor", camelotKey: "8A" } }), [track("b", { fileTags: { bpm: 64 } })], {});
+    expect(ctx.currentTrack).toMatchObject({ bpm: 128, key: "8A" });
+    expect(ctx.queue[0]).toMatchObject({ bpm: 64, key: null });
+  });
+});
+
 describe("sanitizeContext", () => {
   it("keeps good data and drops bad data", () => {
     const ctx = sanitizeContext({

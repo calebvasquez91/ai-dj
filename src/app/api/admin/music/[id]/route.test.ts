@@ -63,20 +63,25 @@ describe("PATCH /api/admin/music/[id]", () => {
     expect(mocks.transaction.mock.calls[0][0]).toHaveLength(1);
   });
 
-  it("refuses a BPM or key for a song the app has not analysed yet, and changes nothing", async () => {
-    for (const body of [{ bpm: 128 }, { key: "A minor" }, { key: null }]) {
-      const res = await patch(body);
-      expect(res.status, JSON.stringify(body)).toBe(409);
-      expect((await res.json()).error).toContain("not been analysed");
-    }
-    expect(mocks.transaction).not.toHaveBeenCalled();
+  it("marks only the field that was typed as set by hand, on a song nobody has played too", async () => {
+    expect((await patch({ bpm: 128 })).status).toBe(200);
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 128, bpmConfidence: 1, bpmSource: "manual-tempo" });
+    mocks.update.mockClear();
+    await patch({ key: "A minor" });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ key: "A minor", camelotKey: "8A", keyConfidence: 1, bpmSource: "manual-key" });
   });
 
-  it("saves a BPM and key for an analysed song and marks them as set by hand", async () => {
+  it("adds a second hand edit to the first", async () => {
+    mocks.findUnique.mockResolvedValue({ ...before, bpm: 60, bpmSource: "manual-key" });
+    await patch({ bpm: 120 });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120, bpmConfidence: 1, bpmSource: "manual" });
+  });
+
+  it("saves a BPM and key together and marks both as set by hand", async () => {
     mocks.findUnique.mockResolvedValue({ ...before, bpm: 60 });
     const res = await patch({ bpm: 120.456, key: "Am" });
     expect(res.status).toBe(200);
-    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120.46, key: "A minor", camelotKey: "8A", bpmSource: "manual" });
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ bpm: 120.46, bpmConfidence: 1, key: "A minor", camelotKey: "8A", keyConfidence: 1, bpmSource: "manual" });
   });
 
   it("does not mark the song as set by hand for an edit to the name or tags", async () => {

@@ -522,3 +522,22 @@ describe("preview tracks carry the metadata the model orders by", () => {
     expect("moods" in plain || "year" in plain).toBe(false);
   });
 });
+
+describe("a slow tempo only the file's tag says (it may be a fast song counted at half speed)", () => {
+  const slow = make({ id: "half", genres: [tag("Hip-Hop")], fileTags: { bpm: 63 } });
+  const pumped = spec({ moods: ["workout"] });
+
+  it("scores a mood by the genre, as for a song with no tempo, not as the slowest song there is", () => {
+    expect(scoreTrack(slow, 63, pumped)).toEqual(scoreTrack(slow, null, pumped));
+  });
+
+  it("plans its energy the same way, still shows the tagged tempo, and still fits a tempo window by doubling", () => {
+    const of = (bpm: number | null) => {
+      const inputs = { spec: spec({ genres: ["Hip-Hop"] }), library: [slow], bpmOf: () => bpm };
+      return finishCuration(inputs, selectForCuration(inputs)).tracks[0];
+    };
+    expect(of(63).energy).toBe(of(null).energy);
+    expect(of(63).bpm).toBe(63);
+    expect(scoreTrack(slow, 63, spec({ bpmRange: { min: 124, max: 132 } }))).not.toBeNull();
+  });
+});

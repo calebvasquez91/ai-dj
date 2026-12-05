@@ -6,10 +6,13 @@ import { toTrackApiResponse } from "@/lib/trackApi";
 import { apiHandler, notFound, unauthorized } from "@/lib/apiRoute";
 import { cleanTags, cleanWaveformPeaks } from "@/lib/apiValidation";
 import { isAdmin } from "@/lib/feedbackAdmin";
-import { MANUAL_BPM_SOURCE } from "@/lib/adminMusic";
+import { handSetFields, holdsNoMeasurement } from "@/lib/songTempoKey";
 import { recordAdminLibraryDelete } from "@/lib/adminAudit";
 import { recordAuditEvent, requestDeviceId } from "@/lib/telemetryServer";
 import { loadOneUserTrackData, saveUserTrackData } from "@/lib/trackUserData";
+
+/** The columns a song's analysis fills. */
+const ANALYSIS_COLUMNS = new Set(["bpm", "bpmConfidence", "beatGridOffsetSec", "energyOnsetSec", "key", "keyConfidence", "camelotKey", "breakdownAtSec", "dropAtSec", "buildDropPairsJson", "waveformPeaksJson"]);
 
 /** Any signed-in person can reach any song: the library is shared. (Who may change or delete one is decided per action below.) */
 async function loadTrack(id: string) {
@@ -108,14 +111,19 @@ async function handlePATCH(request: Request, { params }: { params: Promise<{ id:
   // mixes with. A value sent for a field that is already filled is left as it is (the request still succeeds, since the client
   // only wants it cached), and an empty field is always filled.
   if (!isAdmin(session.user.id)) {
+    // The empty stand-in a failed analysis once saved does not count as filled: a real analysis (one with a waveform) takes its place, whoever ran it.
+    const replacesStandIn = holdsNoMeasurement(existing) && typeof data.waveformPeaksJson === "string" && data.waveformPeaksJson !== "[]";
     for (const column of Object.keys(data)) {
+      if (replacesStandIn && ANALYSIS_COLUMNS.has(column)) continue;
       if ((existing as Record<string, unknown>)[column] != null) delete data[column];
     }
   }
   // A tempo or key the admin set by hand (Music catalog) stays as it is: the app's own re-analysis of the song must not write over it, whoever's
   // device ran it (the admin may otherwise overwrite analysis, so this is checked apart from the rule above).
-  if (existing.bpmSource === MANUAL_BPM_SOURCE) {
-    for (const column of ["bpm", "bpmConfidence", "key", "keyConfidence", "camelotKey", "bpmSource"]) delete data[column];
+  const hand = handSetFields(existing.bpmSource);
+  if (hand.tempo || hand.key) {
+    const locked = [...(hand.tempo ? ["bpm", "bpmConfidence"] : []), ...(hand.key ? ["key", "keyConfidence", "camelotKey"] : []), "bpmSource"];
+    for (const column of locked) delete data[column];
   }
 
   const track = Object.keys(data).length > 0 ? await prisma.track.update({ where: { id }, data }) : existing;

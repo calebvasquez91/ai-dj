@@ -3,6 +3,7 @@
 // they were `void fetch(...)` calls that never looked at the response.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "./store";
+import { fallbackAnalysis } from "./audio-analysis-core";
 import type { Track } from "@/types/music";
 
 function makeTrack(id: string): Track {
@@ -183,6 +184,48 @@ describe("optimistic track-curation mutations", () => {
     useStore.getState().setTrackPlayPreference("a", "must");
     await vi.waitFor(() => expect(useStore.getState().syncError).toMatch(/connection/i));
     expect(useStore.getState().localLibrary[0].playPreference).toBeUndefined();
+  });
+});
+
+describe("saving an analysis", () => {
+  const sent = (f: ReturnType<typeof stubFetchStatus>) => JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body)).analysis;
+
+  it("keeps the stand-in of a failed analysis to this session", async () => {
+    const f = stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [{ ...makeTrack("a"), fileTags: { bpm: 100 } }] });
+    useStore.getState().setTrackAnalysis("a", fallbackAnalysis());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f).not.toHaveBeenCalled();
+    expect(useStore.getState().trackAnalysis.a).toMatchObject({ bpm: 100, fallback: true });
+  });
+
+  it("saves the measurement as it was made, and mixes with the tag over it", async () => {
+    const f = stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [{ ...makeTrack("a"), fileTags: { bpm: 100 } }] });
+    useStore.getState().setTrackAnalysis("a", { ...fallbackAnalysis(), bpm: 77, bpmConfidence: 0.8, waveformPeaks: [1], fallback: false });
+    await vi.waitFor(() => expect(f).toHaveBeenCalled());
+    expect(sent(f)).toMatchObject({ bpm: 77, bpmConfidence: 0.8 });
+    expect(sent(f)).not.toHaveProperty("measured");
+    expect(useStore.getState().trackAnalysis.a.bpm).toBe(100);
+  });
+});
+
+describe("setYoutubeBpm", () => {
+  const video = (over: Partial<Track> = {}) => ({ id: "v", title: "v", artist: "x", durationSec: 200, addedAt: 0, source: "youtube", youtubeVideoId: "v", ...over }) as Track;
+  const tapped = { ...fallbackAnalysis(), bpm: 128, bpmConfidence: 0.9, fallback: false };
+
+  it("takes a tapped tempo", () => {
+    stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [video()] });
+    useStore.getState().setYoutubeBpm("v", tapped, "tap", true);
+    expect(useStore.getState().trackAnalysis.v.bpm).toBe(128);
+  });
+
+  it("keeps what the admin set by hand over a tap, as the server does", () => {
+    stubFetchStatus(200, {});
+    useStore.setState({ localLibrary: [video({ handSet: { bpm: 100, key: "A minor", camelotKey: "8A" } })] });
+    useStore.getState().setYoutubeBpm("v", tapped, "tap", true);
+    expect(useStore.getState().trackAnalysis.v).toMatchObject({ bpm: 100, camelotKey: "8A", fallback: false });
   });
 });
 

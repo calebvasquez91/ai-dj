@@ -5,6 +5,8 @@
  * (slow and quiet is Chill, fast is Workout), not a measurement of anything.
  */
 import type { TrackAnalysis } from "@/lib/audio-analysis-core";
+import { listedTempoKey, measuredTempoOf } from "@/lib/fileTagAnalysis";
+import { feelTempo } from "@/lib/songTempoKey";
 import type { Track } from "@/types/music";
 
 export type Mood = "energize" | "chill" | "workout" | "party";
@@ -20,6 +22,8 @@ export const MOODS: readonly { id: Mood; label: string }[] = [
 export interface TrackFeel {
   bpm: number | null;
   energy: number | null;
+  /** Set when the only tempo is a slow one from the file's tag, which may be a fast song counted at half speed (`bpm` is then null). */
+  slowTag?: boolean;
 }
 
 /** The mean of a 0-1 peak array (the waveform), or null when there is none. */
@@ -31,13 +35,15 @@ export function meanPeak(peaks: readonly number[] | undefined): number | null {
 }
 
 /**
- * A track's tempo and loudness: from its real analysis when it has one, else the BPM stored on a local track; loudness is
- * only known from an analysis. An analysis that fell back to the neutral default (fallback) is not trusted.
+ * A track's tempo and loudness: the tempo from its real analysis when it has one, else from its file's tag or a hand edit, else the BPM stored on a local
+ * track; a slow tempo only the tag says is left unknown unless the audio's own reading agrees with it (lib/songTempoKey.ts feelTempo). Loudness is only
+ * known from an analysis. An analysis that fell back to the neutral default (fallback) is not trusted.
  */
 export function trackFeel(track: Track, analysis: TrackAnalysis | undefined): TrackFeel {
   const analysed = analysis != null && !analysis.fallback;
-  const bpm = analysed ? analysis.bpm : track.source === "local" ? (track.bpm ?? null) : null;
-  return { bpm: bpm != null && bpm > 0 ? bpm : null, energy: analysed ? meanPeak(analysis.waveformPeaks) : null };
+  const listed = listedTempoKey(track, analysis).bpm;
+  const bpm = feelTempo(listed, track, analysed ? measuredTempoOf(analysis) : null);
+  return { bpm, energy: analysed ? meanPeak(analysis.waveformPeaks) : null, ...(bpm == null && listed != null ? { slowTag: true } : {}) };
 }
 
 const TAG_MOODS: Record<string, Mood> = {
@@ -65,12 +71,15 @@ export function moodsFor(track: Track, feel: TrackFeel): Mood[] {
     const mood = TAG_MOODS[tag.trim().toLowerCase()];
     if (mood) found.add(mood);
   }
-  const { bpm, energy } = feel;
+  const { bpm, energy, slowTag } = feel;
   if (bpm != null) {
     if (bpm < 105 && (energy == null || energy < 0.5)) found.add("chill");
     if (bpm >= 120 && bpm <= 170) found.add("workout");
     if (bpm >= 118 && (energy == null || energy >= 0.4)) found.add("energize");
     if (bpm >= 108 && bpm <= 135 && (energy == null || energy >= 0.3)) found.add("party");
+  } else if (slowTag && energy != null && energy < 0.5) {
+    // Whichever speed its tag counts at, a quiet song is a Chill one.
+    found.add("chill");
   }
   return MOODS.map((m) => m.id).filter((id) => found.has(id));
 }

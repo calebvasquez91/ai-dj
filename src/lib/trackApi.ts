@@ -6,6 +6,7 @@ import type { Track } from "@/types/music";
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { SerializedLyricalFingerprint } from "@/lib/lyrics";
 import { getStorageBackend } from "@/lib/storage";
+import { handSetFields, holdsNoMeasurement, tempoKeySourcesOf } from "@/lib/songTempoKey";
 
 export type TrackApiResponse = Track & {
   analysis: TrackAnalysis | null;
@@ -32,8 +33,11 @@ function parseHotCues(json: string | null | undefined): Track["hotCueOverrides"]
 }
 
 export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData): TrackApiResponse {
+  // A tempo set by hand on a song nobody has played yet is not an analysis: the player still has to measure everything else (the hand-set value
+  // reaches it in handSet). The same goes for a song whose only saved analysis is the empty stand-in of a failed one.
+  const neverMeasured = handSetFields(track.bpmSource).tempo && holdsNoMeasurement(track);
   const analysis: TrackAnalysis | null =
-    track.bpm == null
+    track.bpm == null || neverMeasured
       ? null
       : {
           bpm: track.bpm,
@@ -64,6 +68,7 @@ export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData)
     playPreference: isPlayPreference(userData?.playPreference) ? userData?.playPreference : undefined,
     hotCueOverrides: parseHotCues(userData?.hotCueOverridesJson),
     tags: track.tagsJson ? JSON.parse(track.tagsJson) : undefined,
+    ...tempoKeySourcesOf(track),
     analysis,
     lyricalFingerprint,
   };
@@ -108,6 +113,7 @@ export function toTrackSummary(track: PlaylistTrackRow, userData?: UserTrackData
     playPreference: isPlayPreference(userData?.playPreference) ? userData?.playPreference : undefined,
     hotCueOverrides: parseHotCues(userData?.hotCueOverridesJson),
     tags: track.tagsJson ? JSON.parse(track.tagsJson) : undefined,
+    ...tempoKeySourcesOf(track),
   };
   if (track.source === "youtube") {
     const bpmSource = track.bpmSource === "metadata" || track.bpmSource === "tap" ? track.bpmSource : undefined;

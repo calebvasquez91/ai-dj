@@ -2,14 +2,14 @@
 // song, so every account sees it; each edit is logged (lib/adminAudit.ts). Genres have their own route (api/tracks/[id]/genre). Admin only.
 //
 // A rename also goes onto the song's play history (PlayEvent keeps its own copy of the title and artist), or the listening stats would list the one song
-// twice. BPM and key belong to the app's analysis of the song, so they are only accepted for a song that has been analysed, and they are marked as set by
-// hand (Track.bpmSource "manual") so that the app's own re-analysis does not write over them (api/tracks/[id] leaves a manual song's tempo and key alone).
+// twice. A BPM or key typed here is marked as set by hand (Track.bpmSource, per field: lib/songTempoKey.ts): it beats the file's tag in the mix, and the
+// app's own re-analysis does not write over it (api/tracks/[id]).
 import { NextResponse } from "next/server";
 import { apiHandler, jsonError, notFound } from "@/lib/apiRoute";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
 import { prisma } from "@/lib/prisma";
 import { recordAdminLibraryEdit } from "@/lib/adminAudit";
-import { MANUAL_BPM_SOURCE, MUSIC_SELECT, editsTempoOrKey, parseMusicEdit, toMusicRow } from "@/lib/adminMusic";
+import { MUSIC_SELECT, musicEditColumns, parseMusicEdit, toMusicRow } from "@/lib/adminMusic";
 
 async function handlePATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await feedbackOwnerSession();
@@ -19,13 +19,10 @@ async function handlePATCH(request: Request, { params }: { params: Promise<{ id:
   const edit = parseMusicEdit(await request.json().catch(() => null));
   if (!edit.ok) return jsonError(400, edit.error);
 
-  const before = await prisma.track.findUnique({ where: { id }, select: { id: true, artist: true, title: true, userId: true, bpm: true, key: true, tagsJson: true } });
+  const before = await prisma.track.findUnique({ where: { id }, select: { id: true, artist: true, title: true, userId: true, bpm: true, key: true, bpmSource: true, tagsJson: true } });
   if (!before) return notFound("Song not found.");
-  if (editsTempoOrKey(edit.data) && before.bpm == null) {
-    return jsonError(409, "This song has not been analysed yet (that happens the first time it plays), so there is no tempo or key to correct.");
-  }
-
-  const data = editsTempoOrKey(edit.data) ? { ...edit.data, bpmSource: MANUAL_BPM_SOURCE } : edit.data;
+  // Only the field that was typed is marked: the other keeps following the file's tag. A song nobody has played can be set too, to overrule a wrong tag.
+  const data = musicEditColumns(edit.data, before.bpmSource);
   const renamed = edit.data.artist !== undefined || edit.data.title !== undefined;
   const history = {
     ...(edit.data.artist !== undefined ? { artist: edit.data.artist } : {}),

@@ -3,6 +3,7 @@ import { analyzeSamples, camelotForKey } from "./audio-analysis";
 import { reconcileTempo } from "./audio-analysis-core";
 import { buildSongMap } from "./song-map";
 import { bestTempoRatio } from "./tempoRatio";
+import { MIN_TEMPO_CONFIDENCE_FOR_TRUST } from "@/lib/tempoRatio";
 
 const SAMPLE_RATE = 11025;
 
@@ -360,5 +361,32 @@ describe("camelotForKey", () => {
   it("returns null for an unknown key or no key", () => {
     expect(camelotForKey(null)).toBeNull();
     expect(camelotForKey("not a key")).toBeNull();
+  });
+});
+
+describe("analyzeSamples with a tagged tempo", () => {
+  const DURATION = 40;
+  const samples = buildHalfTimeKickGroove(120, DURATION);
+  const plain = analyzeSamples(samples, SAMPLE_RATE, DURATION);
+  const at = (sources: Parameters<typeof analyzeSamples>[3]) => analyzeSamples(samples, SAMPLE_RATE, DURATION, sources);
+
+  it("tracks the song map's beats at the tag's tempo, and still reports the tempo it measured", () => {
+    const tagged = at({ sources: { fileTags: { bpm: 90 } } });
+    expect(Math.abs(tagged.songMap!.bpm / 90 - 1)).toBeLessThan(0.02);
+    expect(tagged.bpm).toBeCloseTo(plain.bpm, 5);
+    expect(tagged.bpmConfidence).toBeCloseTo(plain.bpmConfidence, 5);
+    expect(tagged.beatGridOffsetSec).toBe(plain.beatGridOffsetSec);
+  });
+
+  it("keeps the measured map when the tag agrees with it, a tag counted at half speed included", () => {
+    // The half-speed case only holds for a measurement worth trusting.
+    expect(Math.abs(plain.bpm / 120 - 1)).toBeLessThan(0.01);
+    expect(plain.bpmConfidence).toBeGreaterThanOrEqual(MIN_TEMPO_CONFIDENCE_FOR_TRUST);
+    expect(at({ sources: { fileTags: { bpm: 120 } } }).songMap).toEqual(plain.songMap);
+    expect(at({ sources: { fileTags: { bpm: 60 } } }).songMap).toEqual(plain.songMap);
+  });
+
+  it("tracks at a tempo set by hand, even one at half the measured tempo", () => {
+    expect(Math.abs(at({ sources: { handSet: { bpm: 60 } } }).songMap!.bpm / 60 - 1)).toBeLessThan(0.02);
   });
 });

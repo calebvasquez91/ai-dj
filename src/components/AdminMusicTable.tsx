@@ -110,13 +110,25 @@ function EditableCell({
   );
 }
 
-/** A BPM or key that comes from the file's own tag (the app has not measured the song yet): shown, marked, and not editable here. */
-function FromTag({ children }: { children: React.ReactNode }) {
+/** A key with its Camelot code ("A minor · 8A"), or null with neither. */
+const keyText = (key: string | null, camelot: string | null) => [key, camelot].filter(Boolean).join(" · ") || null;
+
+/** A BPM or key as the player mixes with it: marked when it is the file's own tag, with the app's measurement and the file's tag underneath when they say otherwise. */
+function MixedValue({ value, fromTag, unused = false, measured, fileTag }: { value: React.ReactNode; fromTag: boolean; unused?: boolean; measured: React.ReactNode; fileTag: React.ReactNode }) {
   return (
-    <span className="px-1" title="From the file's own tags. The app measures its own the first time the song plays.">
-      {children}
-      <span className="ml-1 align-middle text-[10px] font-semibold uppercase text-faint">tag</span>
-    </span>
+    <>
+      {value ?? <span className="text-faint">—</span>}
+      {fromTag && (
+        <span
+          className="ml-1 align-middle text-[10px] font-semibold uppercase text-faint"
+          title={unused ? "From the file's own tags. The title names two tempos, so the player measures the song instead." : "From the file's own tags"}
+        >
+          {unused ? "tag, not used" : "tag"}
+        </span>
+      )}
+      {measured != null && <span className="block text-xs text-faint">app measured {measured}</span>}
+      {fileTag != null && <span className="block text-xs text-faint">file tag {fileTag}</span>}
+    </>
   );
 }
 
@@ -444,39 +456,38 @@ export function AdminMusicTable() {
                     />
                   </td>
                   <td className="px-3 py-2 align-top tabular-nums border-b border-border-subtle group-hover:bg-surface-hover">
-                    {row.analysed && row.bpm != null ? (
-                      <EditableCell
-                        label={`BPM for ${name}`}
-                        initial={String(Math.round(row.bpm * 100) / 100)}
-                        inputMode="decimal"
-                        placeholder="e.g. 128"
-                        display={Math.round(row.bpm * 10) / 10}
-                        onSave={async (text) => (text.trim() === "" ? "Type a BPM from 40 to 300." : saveEdit(row, { bpm: Number(text) }, "BPM"))}
-                      />
-                    ) : row.bpm != null ? (
-                      <FromTag>{Math.round(row.bpm * 10) / 10}</FromTag>
-                    ) : (
-                      <span className="px-1 text-faint" title="The file has no BPM tag; the app measures one the first time the song plays">
-                        —
-                      </span>
-                    )}
+                    <EditableCell
+                      label={`BPM for ${name}`}
+                      initial={row.bpm != null ? String(Math.round(row.bpm * 100) / 100) : ""}
+                      inputMode="decimal"
+                      placeholder="e.g. 128"
+                      display={
+                        <MixedValue
+                          value={row.bpm != null ? Math.round(row.bpm * 10) / 10 : null}
+                          fromTag={row.bpmFromTag}
+                          unused={row.bpmTagUnused}
+                          measured={row.measuredBpm != null ? Math.round(row.measuredBpm * 10) / 10 : null}
+                          fileTag={row.otherTagBpm != null ? Math.round(row.otherTagBpm * 10) / 10 : null}
+                        />
+                      }
+                      onSave={async (text) => (text.trim() === "" ? "Type a BPM from 40 to 300." : saveEdit(row, { bpm: Number(text) }, "BPM"))}
+                    />
                   </td>
                   <td className="px-3 py-2 align-top border-b border-border-subtle group-hover:bg-surface-hover">
-                    {row.analysed ? (
-                      <EditableCell
-                        label={`Key for ${name}`}
-                        initial={row.key ?? ""}
-                        placeholder="A minor, 8A…"
-                        display={row.key ? `${row.key}${row.camelot ? ` · ${row.camelot}` : ""}` : <span className="text-faint">—</span>}
-                        onSave={(text) => saveEdit(row, { key: text.trim() === "" ? null : text }, "key")}
-                      />
-                    ) : row.key ? (
-                      <FromTag>{`${row.key}${row.camelot ? ` · ${row.camelot}` : ""}`}</FromTag>
-                    ) : (
-                      <span className="px-1 text-faint" title="The file has no key tag; the app measures one the first time the song plays">
-                        —
-                      </span>
-                    )}
+                    <EditableCell
+                      label={`Key for ${name}`}
+                      initial={row.key ?? ""}
+                      placeholder="A minor, 8A…"
+                      display={
+                        <MixedValue
+                          value={row.key ? keyText(row.key, row.camelot) : null}
+                          fromTag={row.keyFromTag}
+                          measured={keyText(row.measuredKey, row.measuredCamelot)}
+                          fileTag={keyText(row.otherTagKey, row.otherTagCamelot)}
+                        />
+                      }
+                      onSave={(text) => saveEdit(row, { key: text.trim() === "" ? null : text }, "key")}
+                    />
                   </td>
                 </tr>
               );
@@ -494,7 +505,7 @@ export function AdminMusicTable() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-faint">
-          Click any cell to edit it, then press Enter. Red means the song has no {Object.values(MISSING_LABEL).join(", ")} yet. Changes are saved for every account. A BPM or key marked &quot;tag&quot; comes from the file itself; the app measures its own the first time the song plays, and only then can it be corrected here.
+          Click any cell to edit it, then press Enter. Red means the song has no {Object.values(MISSING_LABEL).join(", ")} yet. Changes are saved for every account. BPM and key are the ones the player mixes with; &quot;tag&quot; marks one that comes from the file itself, and &quot;tag, not used&quot; the single BPM tag of a tempo-change edit, which the player measures instead. Underneath is what the app measured or the file&apos;s tag says, where that differs. Type a different value to overrule it.
         </p>
         {pager}
       </div>

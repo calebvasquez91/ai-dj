@@ -7,6 +7,8 @@
  * YouTube tracks between. The scan itself is capped so a queue of thousands of YouTube tracks isn't walked.
  */
 
+import type { TrackAnalysis } from "@/lib/audio-analysis-core";
+import { isPlaceholderAnalysis, measuredTempoOf } from "@/lib/fileTagAnalysis";
 import { ANALYSIS_LOOKAHEAD } from "@/lib/lookahead";
 
 /** One analysis job may take no longer than this before it is abandoned (and the track marked as unanalysable for now). */
@@ -56,6 +58,19 @@ export function tempoChanged(saved: TempoReading, fresh: TempoReading): boolean 
   if (fresh.fallback || !(fresh.bpm > 0)) return false;
   if (!(saved.bpm > 0)) return true;
   return Math.abs(fresh.bpm / saved.bpm - 1) > 0.01 || Math.abs(fresh.bpmConfidence - saved.bpmConfidence) > 0.1;
+}
+
+/**
+ * Whether an upgrade run's analysis should replace the persisted one.
+ *
+ * The empty stand-in of a failed analysis is replaced by anything really measured, a weak tempo or no beat map included. A real one is replaced only by a
+ * run with a beat map whose tempo disagrees, and never for a tempo set by hand: the saved tempo is then the admin's and not a measurement, so a fresh run
+ * would "disagree" with it every session and be sent to the server again.
+ */
+export function upgradeReplacesSaved(saved: TrackAnalysis, fresh: TrackAnalysis, handSetBpm: number | undefined): boolean {
+  if (isPlaceholderAnalysis(saved)) return !isPlaceholderAnalysis(fresh);
+  // Measurement against measurement: `saved` may have a file tag laid over it.
+  return !!fresh.songMap && handSetBpm == null && tempoChanged(measuredTempoOf(saved), fresh);
 }
 
 export function pickNextAnalysisJob<T extends JobTrack>({

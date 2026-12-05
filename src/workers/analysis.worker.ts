@@ -18,6 +18,7 @@
  */
 
 import { analyzeSamples } from "@/lib/audio-analysis-core";
+import type { TempoKeySources } from "@/lib/songTempoKey";
 
 interface AnalysisWorkerRequest {
   /** Echoed back with the result so the caller can tell concurrent requests apart (see lib/workerCall.ts). */
@@ -25,10 +26,12 @@ interface AnalysisWorkerRequest {
   samples: Float32Array;
   sampleRate: number;
   durationSec: number;
+  /** The song's file tags and hand-set values: the song map tracks beats at the tempo they lead to. */
+  sources?: TempoKeySources;
 }
 
 onmessage = (event: MessageEvent<AnalysisWorkerRequest>) => {
-  const { id, samples, sampleRate, durationSec } = event.data;
-  const result = analyzeSamples(samples, sampleRate, durationSec);
+  const { id, samples, sampleRate, durationSec, sources } = event.data;
+  const result = analyzeSamples(samples, sampleRate, durationSec, { sources });
   postMessage({ id, result });
 };

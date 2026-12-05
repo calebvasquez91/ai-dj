@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MANUAL_BPM_SOURCE,
-  editsTempoOrKey,
+  musicEditColumns,
   isMissingText,
   missingAnyWhere,
   missingFields,
@@ -18,7 +17,10 @@ import {
   splitTagInput,
   toMusicRow,
   type MusicSongRow,
+  type TempoKeyRow,
 } from "./adminMusic";
+import { trustedCamelot } from "./camelot";
+import { HAND_SET_CONFIDENCE } from "./songTempoKey";
 
 describe("parseMusicQuery", () => {
   it("falls back to sane defaults", () => {
@@ -85,13 +87,15 @@ describe("musicWhere", () => {
     expect(JSON.stringify(musicWhere("spooky", false))).toContain('"tagsJson":{"contains":"spooky"');
   });
 
-  it("matches BPM and key as the table shows them: the app's own value, or the file's tag when the app has none", () => {
+  it("matches a BPM or key whether it is the file's tag or the app's own", () => {
     const text = JSON.stringify(musicWhere("128", false));
     expect(text).toContain('{"bpm":{"gte":127.5,"lte":128.5}}');
-    expect(text).toContain('{"AND":[{"bpm":null},{"tagBpm":{"gte":127.5,"lte":128.5}}]}');
+    expect(text).toContain('{"tagBpm":{"gte":127.5,"lte":128.5}}');
+    // The saved BPM does not count when it is a failed analysis's stand-in with a tag shown in its place.
+    expect(text).toContain('{"AND":[{"bpm":{"gte":127.5,"lte":128.5}},{"OR":[{"bpmConfidence":null},{"bpmConfidence":{"gt":0}},{"tagBpm":null}]}]}');
     const key = JSON.stringify(musicWhere("8A", false));
-    expect(key).toContain('{"AND":[{"key":null},{"tagKey":{"contains":"8A"');
-    expect(key).toContain('{"AND":[{"camelotKey":null},{"tagCamelotKey":{"equals":"8A"');
+    expect(key).toContain('{"tagKey":{"contains":"8A"');
+    expect(key).toContain('{"tagCamelotKey":{"equals":"8A"');
   });
 
   it("adds the missing-info filter on top of the search", () => {
@@ -143,22 +147,36 @@ describe("orderByCamelot", () => {
   });
 });
 
+const columns = (over: Partial<TempoKeyRow> = {}): TempoKeyRow => ({ title: "Song", bpm: null, bpmConfidence: 0.9, bpmSource: null, key: null, camelotKey: null, tagBpm: null, tagKey: null, tagCamelotKey: null, ...over });
+
 describe("the BPM and key the table shows", () => {
-  it("is the app's own value, else the file's tag", () => {
-    expect(shownBpm({ bpm: 120, tagBpm: 128 })).toBe(120);
-    expect(shownBpm({ bpm: null, tagBpm: 128 })).toBe(128);
-    expect(shownBpm({ bpm: null, tagBpm: null })).toBeNull();
-    expect(shownCamelot({ camelotKey: "8A", tagCamelotKey: "5B" })).toBe("8A");
-    expect(shownCamelot({ camelotKey: null, tagCamelotKey: "5B" })).toBe("5B");
+  it("is the one the player mixes with", () => {
+    expect(shownBpm(columns({ bpm: 120, tagBpm: 128 }))).toBe(128);
+    expect(shownBpm(columns({ bpm: 127.6, tagBpm: 128 }))).toBe(127.6);
+    expect(shownBpm(columns({ bpm: 120, tagBpm: 128, bpmSource: "manual-tempo" }))).toBe(120);
+    expect(shownBpm(columns({ bpm: 120 }))).toBe(120);
+    expect(shownBpm(columns({ tagBpm: 128 }))).toBe(128);
+    expect(shownBpm(columns())).toBeNull();
+    expect(shownCamelot(columns({ camelotKey: "8A", tagCamelotKey: "5B" }))).toBe("5B");
+    expect(shownCamelot(columns({ camelotKey: "8A", tagCamelotKey: "5B", bpmSource: "manual-key" }))).toBe("8A");
+    expect(shownCamelot(columns({ camelotKey: "8A" }))).toBe("8A");
+  });
+
+  it("shows a tempo-change edit's measurement, or its tag while there is nothing else", () => {
+    const title = "Song (Transition 120-104)";
+    expect(shownBpm(columns({ title, bpm: 120, tagBpm: 104 }))).toBe(120);
+    expect(shownBpm(columns({ title, tagBpm: 104 }))).toBe(104);
+    // A failed analysis's stand-in is not something else to show.
+    expect(shownBpm(columns({ title, bpm: 120, bpmConfidence: 0, tagBpm: 104 }))).toBe(104);
   });
 
   it("orders by tempo with the shown value, songs with none last in both directions, ties in incoming order", () => {
     const rows = [
-      { id: "a", bpm: null, tagBpm: null },
-      { id: "b", bpm: null, tagBpm: 128 },
-      { id: "c", bpm: 95, tagBpm: 140 },
-      { id: "d", bpm: null, tagBpm: 95 },
-      { id: "e", bpm: 100, tagBpm: null },
+      { id: "a", ...columns() },
+      { id: "b", ...columns({ tagBpm: 128 }) },
+      { id: "c", ...columns({ bpm: 140, tagBpm: 95 }) },
+      { id: "d", ...columns({ tagBpm: 95 }) },
+      { id: "e", ...columns({ bpm: 100 }) },
     ];
     expect(orderByTempo(rows, "asc").map((r) => r.id)).toEqual(["c", "d", "e", "b", "a"]);
     expect(orderByTempo(rows, "desc").map((r) => r.id)).toEqual(["b", "e", "c", "d", "a"]);
@@ -171,6 +189,8 @@ describe("toMusicRow", () => {
     artist: "Selena",
     title: "Bidi Bidi Bom Bom",
     bpm: 98.4,
+    bpmConfidence: 0.9,
+    bpmSource: null,
     key: "A minor",
     camelotKey: "8A",
     tagBpm: null,
@@ -188,12 +208,45 @@ describe("toMusicRow", () => {
     expect(toMusicRow(song())).toMatchObject({ id: "t1", genre: "Latin", subgenres: ["Cumbia"], genreStatus: "needs-review", plays: 3, tags: ["latin", "throwback"], camelot: "8A", analysed: true, missing: [] });
   });
 
-  it("shows the file's tag BPM and key for a song the app has not measured, marked as from the tag, and the measured value when there is one", () => {
+  it("shows the file's tag BPM and key, marked as from the tag, with the app's own where it differs", () => {
     const tagged = toMusicRow(song({ bpm: null, key: null, camelotKey: null, tagBpm: 128, tagKey: "A minor", tagCamelotKey: "8A" }));
-    expect(tagged).toMatchObject({ analysed: false, bpm: 128, bpmFromTag: true, key: "A minor", camelot: "8A", keyFromTag: true });
-    const measured = toMusicRow(song({ bpm: 98.4, key: "C major", camelotKey: "8B", tagBpm: 128, tagKey: "A minor", tagCamelotKey: "8A" }));
-    expect(measured).toMatchObject({ analysed: true, bpm: 98.4, bpmFromTag: false, key: "C major", camelot: "8B", keyFromTag: false });
+    expect(tagged).toMatchObject({ analysed: false, bpm: 128, bpmFromTag: true, measuredBpm: null, key: "A minor", camelot: "8A", keyFromTag: true, measuredKey: null });
+    const both = toMusicRow(song({ bpm: 98.4, key: "C major", camelotKey: "8B", tagBpm: 128, tagKey: "A minor", tagCamelotKey: "8A" }));
+    expect(both).toMatchObject({ analysed: true, bpm: 128, bpmFromTag: true, measuredBpm: 98.4, key: "A minor", camelot: "8A", keyFromTag: true, measuredKey: "C major" });
     expect(toMusicRow(song({ bpm: null, key: null, camelotKey: null })).bpm).toBeNull();
+  });
+
+  it("shows a hand-set value as the app's own, not as a tag", () => {
+    const row = toMusicRow(song({ bpm: 98.4, key: "C major", camelotKey: "8B", tagBpm: 128, tagKey: "A minor", tagCamelotKey: "8A", bpmSource: "manual" }));
+    expect(row).toMatchObject({ bpm: 98.4, bpmFromTag: false, measuredBpm: null, key: "C major", camelot: "8B", keyFromTag: false, measuredKey: null });
+  });
+
+  it("says when a listed tag is one the player does not use", () => {
+    const title = "Song (Transition 120-104)";
+    expect(toMusicRow(song({ title, bpm: null, tagBpm: 104 }))).toMatchObject({ bpm: 104, bpmFromTag: true, bpmTagUnused: true });
+    expect(toMusicRow(song({ title, bpm: 120, tagBpm: 104 }))).toMatchObject({ bpm: 120, bpmFromTag: false, bpmTagUnused: false });
+    expect(toMusicRow(song({ bpm: null, tagBpm: 104 }))).toMatchObject({ bpm: 104, bpmTagUnused: false });
+  });
+
+  it("does not call the stand-in of a failed analysis the app's measurement", () => {
+    expect(toMusicRow(song({ bpm: 120, bpmConfidence: 0, tagBpm: 95 }))).toMatchObject({ bpm: 95, bpmFromTag: true, measuredBpm: null });
+    expect(toMusicRow(song({ bpm: 120, bpmConfidence: 0.2, tagBpm: 95 }))).toMatchObject({ bpm: 95, measuredBpm: 120 });
+  });
+
+  it("keeps a file tag in the row when something else is shown, so a search that found it can be seen", () => {
+    const tags = { tagBpm: 128, tagKey: "G# minor", tagCamelotKey: "1A" };
+    const hand = toMusicRow(song({ ...tags, bpm: 100, bpmSource: "manual" }));
+    expect(hand).toMatchObject({ bpm: 100, otherTagBpm: 128, key: "A minor", otherTagKey: "G# minor", otherTagCamelot: "1A" });
+    const close = toMusicRow(song({ ...tags, bpm: 127.2 }));
+    expect(close).toMatchObject({ bpm: 127.2, otherTagBpm: 128, otherTagKey: null, measuredKey: "A minor", measuredCamelot: "8A" });
+    const cleared = toMusicRow(song({ ...tags, key: null, camelotKey: null, bpmSource: "manual-key" }));
+    expect(cleared).toMatchObject({ key: null, otherTagKey: "G# minor", otherTagCamelot: "1A", measuredKey: null, measuredCamelot: null });
+  });
+
+  it("says nothing twice about a tag that is shown, or that the file does not have", () => {
+    expect(toMusicRow(song({ tagBpm: 128, tagKey: "G# minor", tagCamelotKey: "1A" }))).toMatchObject({ otherTagBpm: null, otherTagKey: null, otherTagCamelot: null });
+    expect(toMusicRow(song({ bpmSource: "manual" }))).toMatchObject({ otherTagBpm: null, otherTagKey: null, otherTagCamelot: null });
+    expect(toMusicRow(song({ bpm: 120, bpmConfidence: 0, tagBpm: 120 }))).toMatchObject({ bpm: 120, bpmFromTag: true, otherTagBpm: null });
   });
 
   it("calls a song analysed only when it has a tempo", () => {
@@ -244,11 +297,13 @@ describe("parseMusicEdit", () => {
     expect(parseMusicEdit({ bpm: null })).toMatchObject({ ok: false });
   });
 
-  it("knows which edits touch the tempo or key (they mark the song as set by hand)", () => {
-    expect(editsTempoOrKey({ bpm: 120 })).toBe(true);
-    expect(editsTempoOrKey({ key: null, camelotKey: null })).toBe(true);
-    expect(editsTempoOrKey({ artist: "A", tagsJson: null })).toBe(false);
-    expect(MANUAL_BPM_SOURCE).toBe("manual");
+  it("stores a typed tempo or key as set by hand, trusted as one, and leaves other edits alone", () => {
+    expect(musicEditColumns({ bpm: 120 }, null)).toEqual({ bpm: 120, bpmConfidence: HAND_SET_CONFIDENCE, bpmSource: "manual-tempo" });
+    expect(musicEditColumns({ key: "A minor", camelotKey: "8A" }, "manual-tempo")).toEqual({ key: "A minor", camelotKey: "8A", keyConfidence: HAND_SET_CONFIDENCE, bpmSource: "manual" });
+    expect(musicEditColumns({ key: null, camelotKey: null }, null)).toEqual({ key: null, camelotKey: null, keyConfidence: 0, bpmSource: "manual-key" });
+    expect(musicEditColumns({ artist: "A", tagsJson: null }, "tap")).toEqual({ artist: "A", tagsJson: null });
+    // Stored as a sure key, so whatever reads the saved analysis takes it.
+    expect(trustedCamelot("8A", musicEditColumns({ key: "A minor", camelotKey: "8A" }, null).keyConfidence)).toBe("8A");
   });
 
   it("refuses a blank artist or name, a bad BPM, a bad key and a non-list of tags", () => {

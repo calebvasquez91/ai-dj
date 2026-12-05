@@ -6,6 +6,7 @@
  */
 import { genresOfTrack } from "@/lib/genreLibrary";
 import { camelotCompatibility } from "@/lib/camelot";
+import { feelTempo } from "@/lib/songTempoKey";
 import { ARC_KEY_WEIGHT, estimateEnergies, orderByEnergyArc } from "@/lib/curate/energyArc";
 import { PROFILES, type EnergyArc, type EventProfile } from "@/lib/curate/profiles";
 import { profileOf, selectTracks, shortfallOf, type Selection, type Shortfall } from "@/lib/curate/select";
@@ -102,7 +103,7 @@ export interface CurationInputs {
   notes?: string[];
   library: readonly Track[];
   bpmOf: (track: Track) => number | null;
-  /** A track's Camelot key ("8A") when the app's own analysis is sure of it (lib/camelot.ts trustedCamelot), else null. Absent: no key is known, and the order ignores keys. Where both neighbours have one, a compatible key is preferred over a clash, after the energy arc and the tempo. */
+  /** A track's Camelot key ("8A") as the player mixes with it, when that is sure enough (lib/songTempoKey.ts mixedTempoKey), else null. Absent: no key is known, and the order ignores keys. Where both neighbours have one, a compatible key is preferred over a clash, after the energy arc and the tempo. */
   camelotOf?: (track: Track) => string | null;
   /** The loudness (mean waveform level 0-1) of the tracks that were chosen, by id; absent ids are treated as unknown. */
   loudnessOf?: (trackId: string) => number | null;
@@ -121,7 +122,7 @@ export function finishCuration(inputs: CurationInputs, selection: Selection): Cu
   const { spec, library, bpmOf, camelotOf, loudnessOf, seed = 0, genreFlowWeight = 0 } = inputs;
   const profile = profileOf(spec);
   const arc: EnergyArc = spec.energyArc ?? profile?.energyArc ?? PROFILES.open.energyArc;
-  const energies = estimateEnergies(selection.chosen.map((c) => ({ id: c.track.id, loudness: loudnessOf?.(c.track.id) ?? null, bpm: c.bpm, genre: genresOfTrack(c.track)[0]?.genre })));
+  const energies = estimateEnergies(selection.chosen.map((c) => ({ id: c.track.id, loudness: loudnessOf?.(c.track.id) ?? null, bpm: feelTempo(c.bpm, c.track), genre: genresOfTrack(c.track)[0]?.genre })));
   const order = orderByEnergyArc(
     selection.chosen.map((c) => ({ id: c.track.id, energy: energies.get(c.track.id) ?? 0.5, bpm: c.bpm, genre: genresOfTrack(c.track)[0]?.genre, camelot: camelotOf?.(c.track) ?? null })),
     arc,

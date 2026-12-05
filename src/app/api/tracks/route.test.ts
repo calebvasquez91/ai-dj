@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findMany: vi.fn(), load: vi.fn(), limit: vi.fn(), user: "u-reader" }));
+const mocks = vi.hoisted(() => ({ findMany: vi.fn(), create: vi.fn(), tags: vi.fn(), load: vi.fn(), limit: vi.fn(), user: "u-reader" }));
 
 vi.mock("@/auth", () => ({ auth: vi.fn(async () => ({ user: { id: mocks.user } })) }));
-vi.mock("@/lib/prisma", () => ({ prisma: { track: { findMany: mocks.findMany } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { track: { findMany: mocks.findMany, create: mocks.create } } }));
+vi.mock("@/lib/genre/fileTagReader", () => ({ readTempoKeyTags: mocks.tags }));
+vi.mock("@/lib/genre/api", () => ({ loadAllGenreFields: vi.fn(async () => new Map()), queueNewTracks: vi.fn(async () => undefined) }));
+vi.mock("@/lib/telemetryServer", () => ({ recordUpload: vi.fn(), recordAuditEvent: vi.fn(), requestDeviceId: () => null }));
 vi.mock("@/lib/storage", () => ({
   getStorageBackend: () => "blob",
   saveLocalFile: vi.fn(),
@@ -80,5 +83,35 @@ describe("POST /api/tracks: the daily upload limit", () => {
     const res = await POST(new Request("http://x/api/tracks", { method: "POST", body: JSON.stringify({ title: "t" }), headers: { "content-type": "application/json" } }));
     expect(res.status).toBe(429);
     expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/tracks: the new file's BPM and key tags", () => {
+  const blobUrl = "https://x.public.blob.vercel-storage.com/new.mp3";
+  const add = () =>
+    POST(new Request("http://x/api/tracks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "New", artist: "A", durationSec: 100, blobUrl, mimeType: "audio/mpeg" }) }));
+
+  beforeEach(() => {
+    mocks.create.mockReset().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ ...row("new", "u-reader"), ...data }));
+    mocks.tags.mockReset();
+  });
+
+  it("reads them from the stored file, saves them and sends them back", async () => {
+    mocks.tags.mockResolvedValue({ tagBpm: 128, tagKey: "A minor", tagCamelotKey: "8A" });
+    const res = await add();
+    expect(res.status).toBe(201);
+    expect(mocks.tags).toHaveBeenCalledWith(blobUrl, "audio/mpeg");
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ tagBpm: 128, tagKey: "A minor", tagCamelotKey: "8A" });
+    expect(mocks.create.mock.calls[0][0].data).not.toHaveProperty("bpm");
+    expect(((await res.json()) as { fileTags?: unknown }).fileTags).toEqual({ bpm: 128, key: "A minor", camelotKey: "8A" });
+  });
+
+  it("still adds a song whose tags cannot be read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.tags.mockRejectedValue(new Error("not audio"));
+    const res = await add();
+    expect(res.status).toBe(201);
+    expect(mocks.create.mock.calls[0][0].data).not.toHaveProperty("tagBpm");
+    warn.mockRestore();
   });
 });

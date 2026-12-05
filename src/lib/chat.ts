@@ -4,7 +4,7 @@
  * Now Playing sheet can build the context in the browser and the route can validate it with the same code.
  */
 import type { TrackAnalysis } from "@/lib/audio-analysis-core";
-import { trackFeel } from "@/lib/moods";
+import { listedTempoKey } from "@/lib/fileTagAnalysis";
 import type { Track } from "@/types/music";
 
 export interface ChatMessage {
@@ -57,13 +57,13 @@ function clip(text: string, max: number): string {
 }
 
 function toChatTrack(track: Track, analysis: TrackAnalysis | undefined): ChatTrack {
-  const { bpm } = trackFeel(track, analysis);
+  const listed = listedTempoKey(track, analysis);
   const analysed = analysis != null && !analysis.fallback;
   return {
     title: clip(track.title, MAX_FIELD_CHARS),
     artist: clip(track.artist, MAX_FIELD_CHARS),
-    bpm: bpm != null ? Math.round(bpm) : null,
-    key: analysed ? (analysis.camelotKey ?? analysis.key ?? null) : null,
+    bpm: listed.bpm != null ? Math.round(listed.bpm) : null,
+    key: analysed ? (analysis.camelotKey ?? analysis.key ?? null) : listed.key,
   };
 }
 

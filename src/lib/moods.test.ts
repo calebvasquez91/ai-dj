@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackAnalysis } from "@/lib/audio-analysis-core";
+import { withFileTags } from "@/lib/fileTagAnalysis";
 import type { Track } from "@/types/music";
 import { buildMixes, meanPeak, moodsFor, trackFeel, tracksForMood } from "./moods";
 
@@ -25,6 +26,32 @@ describe("trackFeel", () => {
 
   it("does not trust an analysis that fell back to the default", () => {
     expect(trackFeel(track("a", { bpm: 90 } as Partial<Track>), analysis(120, 0.9, true))).toEqual({ bpm: 90, energy: null });
+  });
+
+  it("knows the tempo of a song nobody has played from its tag or a hand edit", () => {
+    expect(trackFeel(track("a", { fileTags: { bpm: 128 } }), undefined)).toEqual({ bpm: 128, energy: null });
+    expect(trackFeel(track("a", { fileTags: { bpm: 128 }, handSet: { bpm: 100 } }), undefined)).toEqual({ bpm: 100, energy: null });
+    expect(tracksForMood([track("a", { fileTags: { bpm: 128 } })], {}, "party")).toHaveLength(1);
+  });
+
+  it("does not call a song slow on a half-speed tag alone", () => {
+    expect(trackFeel(track("a", { fileTags: { bpm: 64 } }), undefined).bpm).toBeNull();
+    expect(trackFeel(track("a", { fileTags: { bpm: 64 } }), analysis(64, 0.5)).bpm).toBeNull();
+    expect(trackFeel(track("a", { fileTags: { bpm: 64 } }), analysis(128.2, 0.5)).bpm).toBe(128.2);
+  });
+
+  it("keeps a played song with a slow tag in its moods", () => {
+    const song = track("a", { fileTags: { bpm: 64 } });
+    const played = (bpm: number, bpmConfidence: number, level: number) => withFileTags({ ...analysis(bpm, level), bpmConfidence }, song);
+    const moods = (a: TrackAnalysis) => moodsFor(song, trackFeel(song, a));
+    // An unsure reading that agrees with the tag, at double or at its own speed, says which it is.
+    expect(moods(played(128, 0.25, 0.6))).toEqual(["energize", "workout", "party"]);
+    expect(moods(played(64.2, 0.25, 0.2))).toEqual(["chill"]);
+    // With no such reading the speed stays unknown, and a quiet song is Chill either way.
+    expect(trackFeel(song, played(94, 0.25, 0.2))).toEqual({ bpm: null, energy: 0.2, slowTag: true });
+    expect(moods(played(94, 0.25, 0.2))).toEqual(["chill"]);
+    expect(moods(played(94, 0.25, 0.7))).toEqual([]);
+    expect(moodsFor(song, trackFeel(song, undefined))).toEqual([]);
   });
 
   it("falls back to the local track's own BPM, and has none for a YouTube track", () => {

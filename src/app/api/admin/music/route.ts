@@ -33,7 +33,7 @@ async function loadCounts() {
   return { library, missingArtist, missingTitle, missingGenre, missingAny };
 }
 
-/** The songs of one page, in order. BPM and key order use the value the table shows (a measurement, else the file's tag) and key order is the Camelot wheel's, which the database cannot produce, so those sorts order every match here first and read just the page's rows after. */
+/** The songs of one page, in order. BPM and key order use the value the table shows (the one the player mixes with) and key order is the Camelot wheel's, which the database cannot produce, so those sorts order every match here first and read just the page's rows after. */
 async function loadPage(query: MusicQuery, where: ReturnType<typeof musicWhere>, page: number) {
   const skip = (page - 1) * query.pageSize;
   if (!sortsInMemory(query.sort)) {
@@ -42,7 +42,7 @@ async function loadPage(query: MusicQuery, where: ReturnType<typeof musicWhere>,
   const all = await prisma.track.findMany({
     where,
     orderBy: musicOrderBy(query.sort, query.dir),
-    select: { id: true, bpm: true, tagBpm: true, camelotKey: true, tagCamelotKey: true },
+    select: { id: true, title: true, bpm: true, bpmConfidence: true, bpmSource: true, key: true, camelotKey: true, tagBpm: true, tagKey: true, tagCamelotKey: true },
   });
   const ordered = query.sort === "bpm" ? orderByTempo(all, query.dir) : orderByCamelot(all.map((r) => ({ id: r.id, camelotKey: shownCamelot(r) })), query.dir);
   const ids = ordered.slice(skip, skip + query.pageSize).map((r) => r.id);

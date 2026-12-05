@@ -5,6 +5,7 @@ import {
   isLoneSongPlay,
   nextRadioBatch,
   radioCandidates,
+  radioEnergies,
   RADIO_MAX_ARTIST_RUN,
   RADIO_MIN_AHEAD,
   RADIO_MIN_MATCHES,
@@ -157,6 +158,18 @@ describe("buildRadioQueue and nextRadioBatch", () => {
   it("works from a seed with no analysis at all", () => {
     const blank = song({ id: "blank", facts: { bpm: null, camelot: null, energy: null } });
     expect(buildRadioQueue(blank, [blank, ...many(30)], opts).tracks.length).toBeGreaterThan(0);
+  });
+});
+
+describe("radioEnergies", () => {
+  it("gives a song whose only tempo is a slow tag its genre's energy, not that of the slowest song there is", () => {
+    const unheard = { bpm: 64, camelot: null, energy: null };
+    const tagged = song({ id: "tagged", fileTags: { bpm: 64 }, facts: unheard });
+    const blank = song({ id: "blank", facts: { ...unheard, bpm: null } });
+    const measured = song({ id: "measured", facts: unheard });
+    const out = radioEnergies([tagged, blank, measured], factsOf);
+    expect(out.get("tagged")).toBe(out.get("blank"));
+    expect(out.get("measured")).toBe(0);
   });
 });
 

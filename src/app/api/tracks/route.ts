@@ -6,6 +6,7 @@ import { toTrackApiResponse } from "@/lib/trackApi";
 import { apiHandler, jsonError, unauthorized } from "@/lib/apiRoute";
 import { cleanText, isAcceptableStorageUrl, isValidDuration, normalizeAudioMime } from "@/lib/apiValidation";
 import { loadAllGenreFields, queueNewTracks } from "@/lib/genre/api";
+import { readTempoKeyTags } from "@/lib/genre/fileTagReader";
 import { loadUserTrackData } from "@/lib/trackUserData";
 import { uploadLimitResponse } from "@/lib/uploadGuard";
 import { isAdmin } from "@/lib/feedbackAdmin";
@@ -46,6 +47,16 @@ async function noteSongAdded(request: Request, userId: string, track: { id: stri
   ]);
 }
 
+/** The BPM and key in a new file's own tags, so the mixing can use them from the first play. Best effort: a file that cannot be read is added without them. */
+async function tagColumns(storageKey: string, mimeType: string) {
+  try {
+    return await readTempoKeyTags(storageKey, mimeType);
+  } catch (err) {
+    console.warn("Couldn't read the BPM and key tags of an upload:", err);
+    return {};
+  }
+}
+
 async function handlePOST(request: Request) {
   const session = await auth();
   if (!session) return unauthorized();
@@ -74,6 +85,7 @@ async function handlePOST(request: Request) {
     const id = crypto.randomUUID();
     const storageKey = await saveLocalFile(id, file);
     try {
+      const mime = normalizeAudioMime(file.type);
       const track = await prisma.track.create({
         data: {
           id,
@@ -82,7 +94,8 @@ async function handlePOST(request: Request) {
           artist,
           durationSec,
           storageKey,
-          mimeType: normalizeAudioMime(file.type),
+          mimeType: mime,
+          ...(await tagColumns(storageKey, mime)),
         },
       });
       await queueNewTracks([track.id]); // classify its genres in the background (never fails the upload)
@@ -112,6 +125,9 @@ async function handlePOST(request: Request) {
     return NextResponse.json({ error: "Missing or invalid track metadata." }, { status: 400 });
   }
 
+  const mime = normalizeAudioMime(typeof mimeType === "string" ? mimeType : "");
+  const tags = await tagColumns(blobUrl, mime);
+
   try {
     const track = await prisma.track.create({
       data: {
@@ -120,7 +136,8 @@ async function handlePOST(request: Request) {
         artist,
         durationSec,
         storageKey: blobUrl,
-        mimeType: normalizeAudioMime(typeof mimeType === "string" ? mimeType : ""),
+        mimeType: mime,
+        ...tags,
       },
     });
     await queueNewTracks([track.id]);

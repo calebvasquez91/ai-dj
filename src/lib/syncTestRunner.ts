@@ -13,6 +13,7 @@
 
 import { analyzeTrackFromUrl, fallbackAnalysis } from "@/lib/audio-analysis";
 import { tempoChanged } from "@/lib/analysisJobs";
+import { measuredTempoOf, pinnedTempo } from "@/lib/fileTagAnalysis";
 import { SYNC_TEST_ENABLED } from "@/lib/featureFlags";
 import { useStore } from "@/lib/store";
 import { buildSyncReport } from "@/lib/syncEngine";
@@ -41,6 +42,7 @@ import {
   type SyncSample,
 } from "@/lib/syncTest";
 import { useSyncTestStore } from "@/lib/syncTestStore";
+import { sameTempo } from "@/lib/tempoRatio";
 import { withTimeout } from "@/lib/withTimeout";
 import type { LocalTrack } from "@/types/music";
 
@@ -380,18 +382,27 @@ export async function startSyncTest(): Promise<void> {
 
 async function reanalyzeTrack(track: LocalTrack): Promise<string> {
   const store = useStore.getState();
-  const saved = store.trackAnalysis[track.id];
+  const analysis = store.trackAnalysis[track.id];
+  const saved = analysis ? measuredTempoOf(analysis) : null;
   const before = saved ? `${saved.bpm.toFixed(1)} BPM at ${saved.bpmConfidence.toFixed(2)}` : "nothing saved";
   try {
-    const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl), REANALYSIS_TIMEOUT_MS, "Re-analysis");
+    const pinned = pinnedTempo(track);
+    const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl, { sources: track }), REANALYSIS_TIMEOUT_MS, "Re-analysis");
     const after = `${fresh.bpm.toFixed(1)} BPM at ${fresh.bpmConfidence.toFixed(2)}`;
-    if (fresh.fallback) return `Re-read ${track.title}: it fell back to the neutral tempo again (${after}); kept what was saved (${before}).`;
-    if (!saved || tempoChanged(saved, fresh) || fresh.bpmConfidence > saved.bpmConfidence) {
+    if (fresh.fallback) {
+      // The new map was tracked at the tag or hand-set tempo; one at another tempo than the song is mixed at would only cost it the map it has.
+      if (pinned != null && analysis && fresh.songMap && sameTempo(fresh.songMap.bpm, analysis.bpm)) store.setTrackSongMap(track.id, fresh.songMap);
+      return `Re-read ${track.title}: it fell back to the neutral tempo again (${after}); kept what was saved (${before}).`;
+    }
+    // A tempo set by hand is the admin's, not a reading to improve on: nothing measured here replaces it.
+    const hand = track.handSet?.bpm;
+    const handStands = `Re-read ${track.title}: it measured ${after}; the tempo set by hand (${hand} BPM) stands.`;
+    if (!saved || (hand == null && (tempoChanged(saved, fresh) || fresh.bpmConfidence > saved.bpmConfidence))) {
       store.setTrackAnalysis(track.id, fresh);
-      return `Re-read ${track.title}: ${before} to ${after}, saved.`;
+      return hand == null ? `Re-read ${track.title}: ${before} to ${after}, saved.` : handStands;
     }
     store.setTrackSongMap(track.id, fresh.songMap ?? null);
-    return `Re-read ${track.title}: the same tempo (${after}); nothing to save.`;
+    return hand == null ? `Re-read ${track.title}: the same tempo (${after}); nothing to save.` : handStands;
   } catch (e) {
     return `Re-read ${track.title} failed: ${e instanceof Error ? e.message : String(e)}.`;
   }

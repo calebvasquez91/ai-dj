@@ -17,7 +17,25 @@ export interface GenreTag {
 /** `auto`: classified by the pipeline and trusted; `needs-review`: low confidence or sources disagree; `confirmed`: a person set it, and no re-run overwrites it. */
 export type GenreStatus = "auto" | "needs-review" | "confirmed";
 
+/** The BPM and key a song's own file tags carry. The mixing uses them over the app's measurement (src/lib/songTempoKey.ts). */
+export interface FileTags {
+  bpm?: number;
+  /** As the app writes keys, e.g. "A minor"; comes with camelotKey. */
+  key?: string;
+  camelotKey?: string;
+}
+
+/** A tempo and/or key the admin set by hand. It beats both the file's tag and any measurement. A null key is one the admin cleared. */
+export interface HandSet {
+  bpm?: number;
+  key?: string | null;
+  camelotKey?: string | null;
+}
+
 interface TrackBase {
+  /** The file's usable tags. No BPM for a tempo-change edit (its title names two tempos), nor a field the admin set by hand. */
+  fileTags?: FileTags;
+  handSet?: HandSet;
   id: string;
   title: string;
   artist: string;
