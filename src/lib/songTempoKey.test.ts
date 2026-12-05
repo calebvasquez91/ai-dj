@@ -132,4 +132,16 @@ describe("a tag that may be counted at half speed", () => {
     expect(feelTempo(64, {})).toBe(64);
     expect(feelTempo(null, { fileTags: { bpm: 64 } })).toBeNull();
   });
+
+  it("lets a reading of the audio say which speed a slow tag counts at, even one too unsure to mix by", () => {
+    const tag = { fileTags: { bpm: 64 } };
+    expect(feelTempo(64, tag, read(128, 0.2))).toBe(128);
+    expect(feelTempo(64, tag, read(64.3, 0.2))).toBe(64.3);
+    expect(feelTempo(64, tag, read(64, 0.9))).toBe(64);
+    // Not a reading at all, or one that says something else.
+    expect(feelTempo(64, tag, read(128, 0.1))).toBeNull();
+    expect(feelTempo(64, tag, { ...read(128, 0.2), fallback: true })).toBeNull();
+    expect(feelTempo(64, tag, read(94, 0.9))).toBeNull();
+    expect(feelTempo(64, tag, null)).toBeNull();
+  });
 });

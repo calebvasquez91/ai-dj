@@ -3,7 +3,7 @@
  * tempo and key arithmetic) so the server, the player and the admin's Music catalog all decide it the same way.
  */
 import { trustedCamelot } from "@/lib/camelot";
-import { MIN_TEMPO_CONFIDENCE_FOR_TRUST, sameTempo } from "@/lib/tempoRatio";
+import { MIN_TEMPO_CONFIDENCE, MIN_TEMPO_CONFIDENCE_FOR_TRUST, sameTempo } from "@/lib/tempoRatio";
 import type { FileTags, HandSet } from "@/types/music";
 
 /** How far a tagged tempo or key is trusted: above every bar the mixing sets, short of certainty. */
@@ -120,13 +120,16 @@ export function chooseTempo(measured: TempoReadingLike | null, sources: TempoKey
 }
 
 /**
- * The tempo to judge how lively a song is by (Create with DJ's energy, Home's moods): `bpm`, or null for a slow one that only the file's tag says. That
- * may be a fast song counted at half speed or a truly slow one, and the number cannot tell which, so the song is judged by what else is known. Matching
- * one tempo with another is unaffected: it allows for half and double time.
+ * The tempo to judge how lively a song is by (Create with DJ's and the radio's energy, Home's moods): `bpm`, or null for a slow one that only the file's
+ * tag says. That may be a fast song counted at half speed or a truly slow one, and the number cannot tell which, so the song is judged by what else is
+ * known. A reading of the audio that agrees with the tag, at its speed or at double, does tell which, even one too unsure to mix by, and is returned.
+ * Matching one tempo with another is unaffected: it allows for half and double time.
  */
-export function feelTempo(bpm: number | null, sources: TempoKeySources): number | null {
+export function feelTempo(bpm: number | null, sources: TempoKeySources, measured?: TempoReadingLike | null): number | null {
   const tag = sources.fileTags?.bpm;
-  return tag != null && tag < HALF_TIME_TAG_BELOW && bpm === tag ? null : bpm;
+  if (tag == null || tag >= HALF_TIME_TAG_BELOW || bpm !== tag) return bpm;
+  if (measured && !measured.fallback && measured.bpmConfidence >= MIN_TEMPO_CONFIDENCE && agreesWithTag(measured.bpm, tag)) return measured.bpm;
+  return null;
 }
 
 export type KeyChoice = { key: string | null; camelotKey: string | null; confidence: number; from: "hand" | "tag" };

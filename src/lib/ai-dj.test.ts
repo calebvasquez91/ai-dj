@@ -92,6 +92,7 @@ describe("pickNextTrackWithAI", () => {
     expect(sent.remainingUnplayedTracks[1].sync).toEqual(synced.sync);
     expect(body.system).toMatch(/sync engine/);
     expect(body.system).toMatch(/suggestedPitchShiftSemitones/);
+    expect(body.system).toMatch(/counted at half speed/);
   });
 
   it("strips a markdown code fence around the JSON response", async () => {

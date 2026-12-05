@@ -12,6 +12,7 @@ import { PROFILES, type ProfileId } from "@/lib/curate/profiles";
 import type { ExplicitPolicy } from "@/lib/curate/spec";
 import { genresOfTrack } from "@/lib/genreLibrary";
 import { camelotCompatibility } from "@/lib/mix-engine";
+import { feelTempo } from "@/lib/songTempoKey";
 import { bestTempoRatio } from "@/lib/tempoRatio";
 import type { Track } from "@/types/music";
 
@@ -162,6 +163,16 @@ export interface RadioBatch {
   profile: ProfileId;
 }
 
+/** The energy of each of these songs, by id, for the arc. A slow tempo only a file's tag says is no sign of a quiet song (lib/songTempoKey.ts feelTempo). */
+export function radioEnergies(tracks: readonly Track[], factsOf: (track: Track) => RadioFacts): Map<string, number> {
+  return estimateEnergies(
+    tracks.map((track) => {
+      const facts = factsOf(track);
+      return { id: track.id, loudness: facts.energy, bpm: feelTempo(facts.bpm, track), genre: genresOfTrack(track)[0]?.genre };
+    }),
+  );
+}
+
 /** The next songs for a radio: the best matches that are not excluded, ordered along the occasion's energy arc and spaced by artist. */
 export function nextRadioBatch(seed: Track, library: readonly Track[], options: RadioOptions, tail: readonly { artist: string }[] = [], count = RADIO_BATCH): RadioBatch {
   const candidates = radioCandidates(seed, library, options);
@@ -169,7 +180,7 @@ export function nextRadioBatch(seed: Track, library: readonly Track[], options: 
   const profile = radioProfile(seedFacts.energy);
   // Plan over more than will be used, so the artist rule can drop a few without leaving the batch short.
   const pool = candidates.slice(0, count * 3);
-  const energies = estimateEnergies(pool.map((c) => ({ id: c.track.id, loudness: options.factsOf(c.track).energy, bpm: options.factsOf(c.track).bpm, genre: genresOfTrack(c.track)[0]?.genre })));
+  const energies = radioEnergies(pool.map((c) => c.track), options.factsOf);
   const ordered = orderByEnergyArc(
     pool.map((c) => ({ id: c.track.id, energy: energies.get(c.track.id) ?? 0.5, bpm: options.factsOf(c.track).bpm, genre: genresOfTrack(c.track)[0]?.genre })),
     PROFILES[profile].energyArc,

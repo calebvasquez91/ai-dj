@@ -3,10 +3,13 @@
  * Worker imports the core, and must not drag the mix engine's transition tables and cue logic in with it.
  */
 
+/** Below this confidence a tempo estimate is not a reading at all: the analysis falls back to its neutral default. */
+export const MIN_TEMPO_CONFIDENCE = 0.15;
+
 /**
  * How confident the tempo estimate needs to be before we bet a
  * precision-dependent technique (a blend, an EQ mix, a tempo ramp) on it.
- * This is stricter than audio-analysis's own MIN_TEMPO_CONFIDENCE (0.15,
+ * This is stricter than MIN_TEMPO_CONFIDENCE above (0.15,
  * which only decides "is this real data or the 120 BPM fallback") —
  * two tracks that *both* fell back to that same neutral 120 would
  * otherwise read as a perfect bpmDelta-of-0 tempo match and get blended,

@@ -42,6 +42,7 @@ import {
   type SyncSample,
 } from "@/lib/syncTest";
 import { useSyncTestStore } from "@/lib/syncTestStore";
+import { sameTempo } from "@/lib/tempoRatio";
 import { withTimeout } from "@/lib/withTimeout";
 import type { LocalTrack } from "@/types/music";
 
@@ -389,7 +390,8 @@ async function reanalyzeTrack(track: LocalTrack): Promise<string> {
     const fresh = await withTimeout(analyzeTrackFromUrl(track.sourceUrl, { sources: track }), REANALYSIS_TIMEOUT_MS, "Re-analysis");
     const after = `${fresh.bpm.toFixed(1)} BPM at ${fresh.bpmConfidence.toFixed(2)}`;
     if (fresh.fallback) {
-      if (pinned != null) store.setTrackSongMap(track.id, fresh.songMap ?? null);
+      // The new map was tracked at the tag or hand-set tempo; one at another tempo than the song is mixed at would only cost it the map it has.
+      if (pinned != null && analysis && fresh.songMap && sameTempo(fresh.songMap.bpm, analysis.bpm)) store.setTrackSongMap(track.id, fresh.songMap);
       return `Re-read ${track.title}: it fell back to the neutral tempo again (${after}); kept what was saved (${before}).`;
     }
     // A tempo set by hand is the admin's, not a reading to improve on: nothing measured here replaces it.

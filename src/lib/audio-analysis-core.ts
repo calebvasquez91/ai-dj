@@ -23,7 +23,7 @@
  */
 
 import { buildSongMaps, type SongMap } from "@/lib/song-map";
-import { bestTempoRatio } from "@/lib/tempoRatio";
+import { MIN_TEMPO_CONFIDENCE, bestTempoRatio } from "@/lib/tempoRatio";
 import { PITCH_CLASSES, camelotForKey } from "@/lib/camelot";
 import { chooseTempo, type TempoKeySources, type TempoReadingLike } from "@/lib/songTempoKey";
 
@@ -521,7 +521,6 @@ function estimateKey(
 // Public entry point
 // ---------------------------------------------------------------------------
 
-const MIN_TEMPO_CONFIDENCE = 0.15;
 /** How close (as a ratio) two tempo readings must be, at the same tempo or an octave apart, to count as the same tempo. */
 const TEMPO_AGREEMENT_TOLERANCE = 0.03;
 
