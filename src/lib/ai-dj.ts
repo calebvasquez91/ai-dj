@@ -18,6 +18,7 @@
 import type { DjSetMode } from "@/lib/mix-engine";
 import { extractJsonObject } from "@/lib/json-extract";
 import type { CandidateSyncSummary } from "@/lib/syncEngine";
+import { bestTempoRatio } from "@/lib/tempoRatio";
 
 export interface AiNextTrackCandidate {
   id: string;
@@ -82,7 +83,7 @@ const MODEL = "claude-sonnet-5";
 const ANTHROPIC_TIMEOUT_MS = 8000;
 const DEFAULT_FALLBACK_CROSSFADE_SEC = 8;
 
-/** Bare-minimum "playback never stops" fallback (used both server-side, when the Claude call itself fails/times out, and client-side, if the request to our own route fails outright) — picks the unplayed candidate with the closest BPM to the current track. Ties/no-bpm-data favor array order, which is fine: this only ever runs when there's no richer signal to reason about. */
+/** Bare-minimum "playback never stops" fallback (used both server-side, when the Claude call itself fails/times out, and client-side, if the request to our own route fails outright) — picks the unplayed candidate with the closest BPM to the current track, counting half and double time as the same tempo (a file tag may count a 128 song as 64). Ties/no-bpm-data favor array order, which is fine: this only ever runs when there's no richer signal to reason about. */
 export function pickByBpmProximity(
   current: Pick<AiNextTrackCandidate, "bpm">,
   candidates: AiNextTrackCandidate[]
@@ -91,8 +92,11 @@ export function pickByBpmProximity(
   let best = candidates[0];
   let bestDelta = Infinity;
   for (const candidate of candidates) {
+    // 0 is no reading either, and bestTempoRatio would call it a perfect match.
     const delta =
-      current.bpm != null && candidate.bpm != null ? Math.abs(candidate.bpm - current.bpm) : Number.MAX_SAFE_INTEGER;
+      current.bpm != null && current.bpm > 0 && candidate.bpm != null && candidate.bpm > 0
+        ? Math.abs(bestTempoRatio(current.bpm, candidate.bpm) - 1)
+        : Number.MAX_SAFE_INTEGER;
     if (delta < bestDelta) {
       bestDelta = delta;
       best = candidate;
