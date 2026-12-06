@@ -266,6 +266,8 @@ interface PlayerState {
   songSyncInserts: boolean;
   /** What the DJ and the Audio Engineer have lined up for such a pair, or are doing; null when there is nothing. Written only by DualDeckStage. */
   insertNote: string | null;
+  /** A Mix Now is waiting for its sound mix to line up; the Mix Now button says so. Written only by DualDeckStage. */
+  insertMixPending: boolean;
   /** Opportunistic tempo/key-matched dual-track mashup moments — a distinct, rarer "special moment" from ambience FX. */
   mashupEnabled: boolean;
 
@@ -427,6 +429,7 @@ interface PlayerState {
   setSongSync: (status: SongSyncStatus | null) => void;
   setSongSyncInserts: (on: boolean) => void;
   setInsertNote: (note: string | null) => void;
+  setInsertMixPending: (pending: boolean) => void;
   /** Reads the saved Auto FX settings (browser only; called once on app load). */
   loadAutoFx: () => void;
   setMashupEnabled: (enabled: boolean) => void;
@@ -615,6 +618,7 @@ export const useStore = create<PlayerState>()(
       songSync: null,
       songSyncInserts: true,
       insertNote: null,
+      insertMixPending: false,
       mashupEnabled: true,
 
       mixerPanelOpen: false,
@@ -1116,6 +1120,7 @@ export const useStore = create<PlayerState>()(
         set(songSyncInserts ? { songSyncInserts } : { songSyncInserts, insertNote: null });
       },
       setInsertNote: (insertNote) => set((s) => (s.insertNote === insertNote ? s : { insertNote })),
+      setInsertMixPending: (insertMixPending) => set((s) => (s.insertMixPending === insertMixPending ? s : { insertMixPending })),
       loadSongSync: () => {
         const saved = loadSongSyncSettings();
         set({ songSyncAuto: saved.auto, songSyncInserts: saved.inserts });

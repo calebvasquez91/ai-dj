@@ -107,10 +107,11 @@ export function SongSyncPanel() {
           />
           Auto
         </label>
-        <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer" title="On: two songs too far apart in tempo to morph are mixed with a transition sound from the FX library. The DJ picks a spinback, riser or echo wash; the Audio Engineer times it to the bar, matches its level and works the EQ.">
+        <label className={`flex items-center gap-1.5 text-xs text-muted ${auto ? "cursor-pointer" : "opacity-50"}`} title="Part of Auto. On: two songs too far apart in tempo to morph are mixed with a transition sound from the FX library. The DJ picks a spinback, riser or echo wash; the Audio Engineer times it to the bar, matches its level and works the EQ.">
           <input
             type="checkbox"
             role="switch"
+            disabled={!auto}
             checked={inserts}
             onChange={(e) => setInserts(e.target.checked)}
             data-testid="song-sync-inserts"
@@ -125,7 +126,7 @@ export function SongSyncPanel() {
         )}
       </div>
 
-      {inserts && (
+      {auto && inserts && (
         <p className="text-[11px] text-muted" data-testid="insert-sounds">
           {INSERT_STYLES.some((style) => sounds[style].length > 0)
             ? `Transition sounds ready: ${INSERT_STYLES.map((style) => `${sounds[style].length} ${INSERT_STYLE_NAMES[style].toLowerCase()}`).join(", ")}.`

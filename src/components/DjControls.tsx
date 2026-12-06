@@ -18,6 +18,7 @@ export function DjControls() {
   const queue = useStore((s) => s.queue);
   const isTransitioning = useStore((s) => s.isTransitioning);
   const requestMixNow = useStore((s) => s.requestMixNow);
+  const insertMixPending = useStore((s) => s.insertMixPending);
   const djBoardOpen = useDjBoard((s) => s.open);
   const toggleDjBoard = useDjBoard((s) => s.toggle);
   const fxLayerActive = useStore((s) => s.fxLayerActive);
@@ -50,9 +51,15 @@ export function DjControls() {
           onClick={requestMixNow}
           disabled={!currentTrack || queue.length === 0 || isTransitioning || nextTrackAnalyzing}
           className="btn-outline min-h-11 justify-center"
-          title={nextTrackAnalyzing ? "Analyzing next track's beat/tempo…" : "Beatmatch and mix into the next queued track now (M)"}
+          title={
+            nextTrackAnalyzing
+              ? "Analyzing next track's beat/tempo…"
+              : insertMixPending
+                ? "Lining up a sound mix on the next bar line. Press again to mix right away (M)"
+                : "Beatmatch and mix into the next queued track now (M)"
+          }
         >
-          {isTransitioning ? "Mixing…" : nextTrackAnalyzing ? "Analyzing…" : "Mix Now"}
+          {isTransitioning ? "Mixing…" : nextTrackAnalyzing ? "Analyzing…" : insertMixPending ? "Lining up…" : "Mix Now"}
         </button>
         <button
           type="button"

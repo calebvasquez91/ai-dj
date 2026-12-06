@@ -3,26 +3,31 @@ import {
   applyInsert,
   chooseInsert,
   describeInsert,
+  ARM_MARGIN_SEC,
   energyBefore,
   engineerInsert,
+  entryFor,
   HARD_PAIR_RATE_DELTA,
   INSERT_STYLES,
+  insertsAllowed,
   insertSoundsByStyle,
   insertStyleOf,
   isHardPair,
-  levelBetween,
+  levelProfile,
   measureSound,
   pairTempoGap,
   PREROLL_SEC,
   pickCut,
   pickEntry,
   prerollRate,
+  profileLevel,
   rememberInsert,
   RISER_MAX_SEC,
   soundGain,
   type CutPoint,
   type EngineerInput,
   type EntryPoints,
+  type InsertGate,
   type InsertStyle,
 } from "./insertTransition";
 import { ECHO_FEEDBACK } from "./echoOut";
@@ -109,6 +114,22 @@ describe("which pairs are hard to sync", () => {
   });
 });
 
+describe("insertsAllowed: what the listener has asked for", () => {
+  const open: InsertGate = { songSyncAuto: true, songSyncInserts: true, forcedTransitionId: null, rerolledTransitionIds: [], genreOwnsPair: false };
+  it("allows an insert with both switches on and nothing else chosen", () => {
+    expect(insertsAllowed(open)).toBe(true);
+  });
+  it.each<[string, Partial<InsertGate>]>([
+    ["Auto is off", { songSyncAuto: false }],
+    ["inserts are off", { songSyncInserts: false }],
+    ["a transition was picked", { forcedTransitionId: "echo-out" }],
+    ["a transition was rerolled", { rerolledTransitionIds: ["bass-swap"] }],
+    ["the genre plan owns the pair", { genreOwnsPair: true }],
+  ])("stands aside when %s", (_, over) => {
+    expect(insertsAllowed({ ...open, ...over })).toBe(false);
+  });
+});
+
 describe("measuring", () => {
   const samples = Array.from({ length: 2000 }, (_, i) => (i < 1000 ? (i % 2 ? 0.5 : -0.5) : 0));
   it("finds where a sound has died away, its loudest stretch and its peak", () => {
@@ -123,9 +144,14 @@ describe("measuring", () => {
     expect(measureSound(samples, 1000).leadSec).toBe(0);
     expect(measureSound(Array(100).fill(0), 1000).leadSec).toBe(0);
   });
-  it("reads the level of a stretch, and 0 for a stretch outside the audio", () => {
-    expect(levelBetween(samples, 1000, 0, 1)).toBeCloseTo(0.5, 6);
-    expect(levelBetween(samples, 1000, 5, 6)).toBe(0);
+  it("reads the level of a stretch from a song's profile, and 0 for a stretch outside the audio", () => {
+    const profile = levelProfile(samples, 1000);
+    expect(profile.squares).toHaveLength(8);
+    expect(profileLevel(profile, 0, 1)).toBeCloseTo(0.5, 6);
+    expect(profileLevel(profile, 0, 2)).toBeCloseTo(Math.sqrt(0.125), 6);
+    expect(profileLevel(profile, -3, 0.5)).toBeCloseTo(0.5, 6);
+    expect(profileLevel(profile, 5, 6)).toBe(0);
+    expect(profileLevel(levelProfile([], 1000), 0, 1)).toBe(0);
   });
   it("reads the energy leading into a moment from the waveform", () => {
     expect(energyBefore(analysis(), 200, 100)).toBeCloseTo(1, 6);
@@ -158,9 +184,14 @@ describe("pickCut", () => {
     expect(cut!.sec).toBeGreaterThanOrEqual(21);
     expect(cut!.sec).toBeLessThanOrEqual(29);
   });
-  it("still finds a line once the usual moment has passed", () => {
-    const cut = pickCut({ ...args, notBeforeSec: 170 });
-    expect(cut!.sec).toBeGreaterThanOrEqual(170);
+  it("leaves at once when the usual moment has passed, instead of riding to the end", () => {
+    const cut = pickCut({ ...args, durationSec: 360, analysis: analysis({ beatGridOffsetSec: 0 }), notBeforeSec: 160 });
+    expect(cut!.sec).toBeGreaterThanOrEqual(160);
+    expect(cut!.sec).toBeLessThanOrEqual(168);
+  });
+  it("still finds a line near the very end", () => {
+    const cut = pickCut({ ...args, notBeforeSec: 192 });
+    expect(cut!.sec).toBeGreaterThanOrEqual(192);
     expect(cut!.sec).toBeLessThanOrEqual(197);
   });
   it("uses the beat grid, and says the bar lines are unsure, without a song map", () => {
@@ -183,6 +214,11 @@ describe("pickEntry", () => {
   });
   it("will not throw most of a song away to reach a late drop", () => {
     expect(pickEntry(analysis({ dropAtSec: 120 }), 200)).toEqual({ dropSec: null, startSec: 8, washSec: 8 });
+  });
+  it("joins on the drop, or the bars ahead of it for a wash", () => {
+    const e = { dropSec: 60, startSec: 8, washSec: 52 };
+    expect(INSERT_STYLES.map((style) => entryFor(style, e))).toEqual([60, 60, 52]);
+    expect(entryFor("riser", { dropSec: null, startSec: 8, washSec: 8 })).toBe(8);
   });
   it("never starts before the song when the drop is very early", () => {
     const e = pickEntry(analysis({ dropAtSec: 4 }), 200);
@@ -314,6 +350,18 @@ describe("engineerInsert: the Audio Engineer", () => {
     expect(p.in.gain[p.in.gain.length - 1]).toEqual({ atSec: 12, value: 1 });
     expect(p.endSec).toBeGreaterThan(12);
   });
+  it.each(INSERT_STYLES)("%s: is not over while its sound is still playing", (style) => {
+    for (const entry of [withDrop, noDrop]) {
+      const p = engineerInsert(input(style, { entry, bpmTo: 180, ...sounding(7) }));
+      expect(p.endSec).toBeGreaterThanOrEqual(p.sound.atSec + p.sound.playSec);
+    }
+  });
+  it.each(INSERT_STYLES)("%s: starts early enough for a player that only looks once a second", (style) => {
+    const p = engineerInsert(input(style));
+    const firstMove = Math.max(0, -p.sound.atSec, -p.out.gain[0].atSec);
+    expect(ARM_MARGIN_SEC).toBeGreaterThan(1.5);
+    expect(p.armSec - firstMove).toBeGreaterThan(1);
+  });
   it("wash: no lift without a drop, and it waits for the echo to die away", () => {
     const p = engineerInsert(input("wash", { entry: noDrop, bpmTo: 180 }));
     expect(Math.max(...p.in.gain.map((x) => x.value))).toBe(1);
@@ -330,6 +378,9 @@ describe("prerollRate: trimming the silently rolling next song onto its mark", (
   });
   it("leaves it alone once it is on the mark", () => {
     expect(prerollRate(0.003, 1)).toBe(1);
+  });
+  it("does not trim when the ticks are not coming steadily", () => {
+    expect(prerollRate(-0.05, 1, false)).toBe(1);
   });
   it("is back to normal speed before the song is heard", () => {
     expect(prerollRate(-0.05, 0.1)).toBe(1);

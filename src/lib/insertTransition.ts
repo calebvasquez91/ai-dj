@@ -38,8 +38,8 @@ const TRIM_DONE_SEC = 0.12;
 const TRIM_CLOSE_ENOUGH_SEC = 0.004;
 const TRIM_TIME_SEC = 0.25;
 const TRIM_MAX = 0.08;
-/** Room between the start of the performance and its first sound: the player looks twice a second. */
-export const ARM_MARGIN_SEC = 0.9;
+/** Room between the start of the performance and its first sound: the player looks twice a second, and about once a second in a background tab. */
+export const ARM_MARGIN_SEC = 1.7;
 /** The echo needs this long after the cut to die away before the outgoing deck is reset. */
 const ECHO_TAIL_SEC = 4.2;
 const MAX_END_SEC = 24;
@@ -83,6 +83,22 @@ export function isHardPair(a: TempoFields, b: TempoFields): boolean {
   return gap != null && gap > HARD_PAIR_RATE_DELTA;
 }
 
+/** What the listener has set for the coming mix, as far as it bears on inserts. */
+export interface InsertGate {
+  /** Song Sync "Auto": off means the ordinary transitions run. */
+  songSyncAuto: boolean;
+  songSyncInserts: boolean;
+  /** A transition picked, or rerolled, for this mix: the listener asked for an ordinary one. */
+  forcedTransitionId: string | null;
+  rerolledTransitionIds: readonly string[];
+  /** The genre plan chose a style the player performs itself for this pair (genrePlanSkipsSongSync). */
+  genreOwnsPair: boolean;
+}
+
+export function insertsAllowed(gate: InsertGate): boolean {
+  return gate.songSyncAuto && gate.songSyncInserts && !gate.forcedTransitionId && gate.rerolledTransitionIds.length === 0 && !gate.genreOwnsPair;
+}
+
 // ---------------------------------------------------------------------------
 // The Audio Engineer: measuring
 // ---------------------------------------------------------------------------
@@ -122,13 +138,32 @@ export function measureSound(samples: ArrayLike<number>, sampleRate: number): So
   return { leadSec, audibleSec: Math.min(samples.length, (last + 1) * win) / sampleRate, loudRms, peak };
 }
 
+/** A song's level through time (the mean square of each short stretch): small enough to keep, so its audio is decoded once however often a mix is planned. */
+export interface LevelProfile {
+  stepSec: number;
+  squares: Float32Array;
+}
+
+export function levelProfile(samples: ArrayLike<number>, sampleRate: number, stepSec = 0.25): LevelProfile {
+  const win = Math.max(1, Math.round(sampleRate * stepSec));
+  const squares = new Float32Array(Math.ceil(samples.length / win));
+  for (let n = 0; n < squares.length; n++) {
+    const start = n * win;
+    const end = Math.min(samples.length, start + win);
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += samples[i] * samples[i];
+    squares[n] = sum / (end - start);
+  }
+  return { stepSec: win / sampleRate, squares };
+}
+
 /** The RMS of a stretch of a song, 0 when the stretch holds nothing. */
-export function levelBetween(samples: ArrayLike<number>, sampleRate: number, fromSec: number, toSec: number): number {
-  const start = Math.max(0, Math.floor(fromSec * sampleRate));
-  const end = Math.min(samples.length, Math.ceil(toSec * sampleRate));
+export function profileLevel(profile: LevelProfile, fromSec: number, toSec: number): number {
+  const start = Math.max(0, Math.floor(fromSec / profile.stepSec + 1e-6));
+  const end = Math.min(profile.squares.length, Math.ceil(toSec / profile.stepSec - 1e-6));
   if (end <= start) return 0;
   let sum = 0;
-  for (let i = start; i < end; i++) sum += samples[i] * samples[i];
+  for (let i = start; i < end; i++) sum += profile.squares[i];
   return Math.sqrt(sum / (end - start));
 }
 
@@ -154,7 +189,8 @@ function voicedAt(voice: VoiceMap | null | undefined, durationSec: number, atSec
 
 /**
  * The bar line to leave the playing song on, at or after `notBeforeSec`: near where the DJ would normally move on, preferring a phrase line where nobody
- * is mid-word and the song still has its energy. With `soonest` (Mix Now), the first good line. Null when there is no tempo or no room left.
+ * is mid-word and the song still has its energy. With `soonest` (Mix Now), or once that usual moment has passed, the first good line. Null when there is
+ * no tempo or no room left.
  */
 export function pickCut(args: { analysis: TrackAnalysis; durationSec: number; notBeforeSec: number; voice?: VoiceMap | null; soonest?: boolean }): CutPoint | null {
   const { analysis, durationSec, notBeforeSec, voice, soonest } = args;
@@ -178,16 +214,17 @@ export function pickCut(args: { analysis: TrackAnalysis; durationSec: number; no
   const barSure = trusted && map.downbeatConfidence >= 0.5;
 
   const usual = Math.min(MAX_ACTIVE_PLAY_SEC, end);
-  const latest = notBeforeSec > usual ? end : usual;
+  // past the usual moment the song has had its play, so it is left at once rather than ridden to its end
+  const asap = soonest || notBeforeSec > usual;
   const inRange = (from: number, to: number) => bars.filter((t) => t >= from - 1e-6 && t <= to + 1e-6);
-  let candidates = soonest ? inRange(notBeforeSec, Math.min(end, notBeforeSec + 4 * barSec)) : inRange(Math.max(notBeforeSec, latest - 40), latest);
+  let candidates = asap ? inRange(notBeforeSec, Math.min(end, notBeforeSec + 4 * barSec)) : inRange(Math.max(notBeforeSec, usual - 40), usual);
   if (candidates.length === 0) candidates = inRange(notBeforeSec, end).slice(0, 8);
   if (candidates.length === 0) return null;
 
   const score = (t: number) => {
     const energy = energyBefore(analysis, durationSec, t);
-    const distance = soonest ? t - notBeforeSec : latest - t;
-    return (onPhrase(t) ? 3 : 0) + (voicedAt(voice, durationSec, t) ? 0 : 2.5) + (energy >= 0.4 ? 1 : 0) - distance / (soonest ? barSec : 20);
+    const distance = asap ? t - notBeforeSec : usual - t;
+    return (onPhrase(t) ? 3 : 0) + (voicedAt(voice, durationSec, t) ? 0 : 2.5) + (energy >= 0.4 ? 1 : 0) - distance / (asap ? barSec : 20);
   };
   const sec = candidates.reduce((best, t) => (score(t) > score(best) ? t : best), candidates[0]);
   return { sec, onPhrase: onPhrase(sec), barSure, voiceClear: !voicedAt(voice, durationSec, sec) };
@@ -227,6 +264,11 @@ export function pickEntry(analysis: TrackAnalysis, durationSec: number): EntryPo
   const snapped = fourBefore <= 0 ? null : nextBoundary(analysis, fourBefore - 0.1, "bar");
   const washSec = Math.max(0, snapped != null && snapped < dropSec ? snapped : (nextBoundary(analysis, 0, "bar") ?? 0));
   return { dropSec, startSec, washSec: Math.min(washSec, dropSec) };
+}
+
+/** Where the next song is joined for a style. */
+export function entryFor(style: InsertStyle, entry: EntryPoints): number {
+  return style === "wash" ? entry.washSec : (entry.dropSec ?? entry.startSec);
 }
 
 // ---------------------------------------------------------------------------
@@ -369,7 +411,7 @@ export function engineerInsert(input: EngineerInput): InsertPlan {
     // started past any silence at the front of the file, so the spin begins on the cut
     sound = { atSec: 0, offsetSec: shape.leadSec, playSec: Math.min(heard, length + 0.06), fadeOutSec: 0.06, gain };
     out = { gain: hardOut, bassDb: [], highpassHz: [] };
-    incoming = { openSec: length, entrySec: entry.dropSec ?? entry.startSec, gain: hardIn(length), bassDb: [] };
+    incoming = { openSec: length, entrySec: entryFor(style, entry), gain: hardIn(length), bassDb: [] };
     endSec = length + 0.6;
   } else if (style === "riser") {
     // The sound ends exactly on the cut, where the next song's drop lands.
@@ -392,7 +434,7 @@ export function engineerInsert(input: EngineerInput): InsertPlan {
         { atSec: 0, value: 450 },
       ],
     };
-    incoming = { openSec: 0, entrySec: entry.dropSec ?? entry.startSec, gain: hardIn(0), bassDb: [] };
+    incoming = { openSec: 0, entrySec: entryFor(style, entry), gain: hardIn(0), bassDb: [] };
     endSec = 0.6;
   } else {
     // The last beat is echoed away while the sweep covers it, and the next song is already coming up underneath: no silence between them.
@@ -414,7 +456,7 @@ export function engineerInsert(input: EngineerInput): InsertPlan {
     }
     incoming = {
       openSec: 0,
-      entrySec: entry.washSec,
+      entrySec: entryFor(style, entry),
       gain: gainIn,
       // its bass waits until the echo has cleared
       bassDb: [
@@ -423,7 +465,8 @@ export function engineerInsert(input: EngineerInput): InsertPlan {
         { atSec: fadeIn, value: 0 },
       ],
     };
-    endSec = Math.min(MAX_END_SEC, Math.max(ECHO_TAIL_SEC, gainIn[gainIn.length - 1].atSec + 0.1));
+    // the mix is not over until the sweep has finished, so a pause can still silence it
+    endSec = Math.min(MAX_END_SEC, Math.max(ECHO_TAIL_SEC, gainIn[gainIn.length - 1].atSec + 0.1, sound.atSec + sound.playSec + 0.05));
   }
 
   const preRollSec = Math.min(PREROLL_SEC, incoming.entrySec);
@@ -433,10 +476,11 @@ export function engineerInsert(input: EngineerInput): InsertPlan {
 
 /**
  * The playback rate for the silently rolling next song, given how far ahead of its mark it is (negative = behind) and how long until it is heard.
- * 1 once it is on the mark, and always 1 close to the opening.
+ * 1 once it is on the mark, always 1 close to the opening, and 1 unless the ticks are coming steadily: in a background tab a trim would be held
+ * for a second or more, into the song.
  */
-export function prerollRate(errorSec: number, untilOpenSec: number): number {
-  if (!(untilOpenSec > TRIM_DONE_SEC) || !(Math.abs(errorSec) > TRIM_CLOSE_ENOUGH_SEC)) return 1;
+export function prerollRate(errorSec: number, untilOpenSec: number, steady = true): number {
+  if (!steady || !(untilOpenSec > TRIM_DONE_SEC) || !(Math.abs(errorSec) > TRIM_CLOSE_ENOUGH_SEC)) return 1;
   return clamp(1 - errorSec / TRIM_TIME_SEC, 1 - TRIM_MAX, 1 + TRIM_MAX);
 }
 
