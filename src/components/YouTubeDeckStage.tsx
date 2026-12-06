@@ -16,6 +16,7 @@ import { equalPowerGains } from "@/lib/mix-engine";
 import { lookupYoutubeBpm } from "@/lib/youtubeBpm";
 import { LOOKUP_LOOKAHEAD, reachableTracks } from "@/lib/lookahead";
 import { estimateStructuralCues } from "@/lib/structural-estimate";
+import { YT_CROSSFADE_SEC, youtubePreloadAction } from "@/lib/youtubePreload";
 import type { YouTubeTrack } from "@/types/music";
 
 type DeckId = "A" | "B";
@@ -81,9 +82,7 @@ function loadIframeApi(): Promise<YTNamespace> {
   return iframeApiPromise;
 }
 
-/** How long a YouTube -> YouTube crossfade (or a fade-out into/out of a different-source track) takes. No beat-grid data exists for YouTube tracks, so unlike DualDeckStage this is always a fixed window, not sized from BPM. */
-const YT_CROSSFADE_SEC = 6;
-/** Shorter fixed window for the manual "Mix Now" button. */
+/** Fixed window for the manual "Mix Now" button. Not cut further: unless the next video was already loaded ahead, it is only asked to load when the fade starts. */
 const YT_MIX_NOW_SEC = 3;
 const TICK_MS = 100;
 /** Never seek an incoming track's drop-entry point so late that less than this much of it is left to actually play. */
@@ -126,6 +125,8 @@ export function YouTubeDeckStage() {
   const activeDeckRef = useRef<DeckId>("A");
   const attemptedBpmLookupRef = useRef<Set<string>>(new Set());
   const fadeRef = useRef<ActiveFade | null>(null);
+  /** The next video, loading silently on the idle player ahead of its fade (lib/youtubePreload.ts). */
+  const loadedAheadRef = useRef<{ deckId: DeckId; videoId: string } | null>(null);
   const [apiReady, setApiReady] = useState(false);
   const [activeDeck, setActiveDeck] = useState<DeckId>("A");
 
@@ -180,6 +181,15 @@ export function YouTubeDeckStage() {
     if (play) player.loadVideoById(videoId, startSeconds);
     else player.cueVideoById(videoId);
   }, []);
+
+  /** Stops and forgets a video that was loaded ahead and is not going to be faded in. */
+  const dropLoadedAhead = useCallback(() => {
+    const ahead = loadedAheadRef.current;
+    if (!ahead) return;
+    loadedAheadRef.current = null;
+    getPlayer(ahead.deckId)?.pauseVideo();
+    loadedVideoId.current[ahead.deckId] = null;
+  }, [getPlayer]);
 
   // Only pull in the (fairly heavy) IFrame API script and create the two
   // hidden players once a YouTube track is actually reachable — most
@@ -241,12 +251,14 @@ export function YouTubeDeckStage() {
     if (!currentTrack) return;
     if (currentTrack.source !== "youtube") {
       // Ownership belongs to DualDeckStage now — release both decks.
+      dropLoadedAhead();
       (["A", "B"] as DeckId[]).forEach((id) => getPlayer(id)?.pauseVideo());
       return;
     }
     if (fadeRef.current) return; // a crossfade already owns loading the idle deck
     if (loadedVideoId.current[activeDeck] === currentTrack.youtubeVideoId) return;
 
+    dropLoadedAhead();
     const idleId: DeckId = activeDeck === "A" ? "B" : "A";
     getPlayer(idleId)?.pauseVideo();
     loadedVideoId.current[idleId] = null;
@@ -254,7 +266,7 @@ export function YouTubeDeckStage() {
     loadedVideoId.current[activeDeck] = currentTrack.youtubeVideoId;
     applyLoad(activeDeck, currentTrack.youtubeVideoId, useStore.getState().isPlaying);
     getPlayer(activeDeck)?.setVolume(Math.round(useStore.getState().volume * 100));
-  }, [currentTrack, activeDeck, applyLoad, getPlayer]);
+  }, [currentTrack, activeDeck, applyLoad, getPlayer, dropLoadedAhead]);
 
   useEffect(() => {
     if (!currentTrack || currentTrack.source !== "youtube") return;
@@ -279,7 +291,11 @@ export function YouTubeDeckStage() {
     (toDeckId: DeckId | null, durationSec: number, nextTrack: YouTubeTrack | null) => {
       if (fadeRef.current) return;
       const fromDeckId = activeDeckRef.current;
-      if (toDeckId && nextTrack) {
+      const ahead = loadedAheadRef.current;
+      const alreadyLoading = ahead != null && ahead.deckId === toDeckId && ahead.videoId === nextTrack?.youtubeVideoId;
+      if (alreadyLoading) loadedAheadRef.current = null; // it is the fade's now: loading it again would start it over
+      else dropLoadedAhead();
+      if (toDeckId && nextTrack && !alreadyLoading) {
         loadedVideoId.current[toDeckId] = nextTrack.youtubeVideoId;
         // The drop-entry point must go through loadVideoById's own
         // startSeconds argument, not a separate seekTo() call right after —
@@ -290,7 +306,7 @@ export function YouTubeDeckStage() {
       }
       fadeRef.current = { fromDeckId, toDeckId, startTime: performance.now(), durationMs: durationSec * 1000 };
     },
-    [applyLoad, getPlayer]
+    [applyLoad, getPlayer, dropLoadedAhead]
   );
 
   // Core tick: position reporting + auto-transition lookahead + fade
@@ -329,6 +345,22 @@ export function YouTubeDeckStage() {
 
       const nextTrack = state.queue[0];
       const remaining = duration - currentTime;
+      const preload = youtubePreloadAction({
+        loadedAheadId: loadedAheadRef.current?.videoId ?? null,
+        nextVideoId: nextTrack?.source === "youtube" ? nextTrack.youtubeVideoId : null,
+        isPlaying: state.isPlaying,
+        remainingSec: remaining,
+      });
+      if (preload === "drop") dropLoadedAhead();
+      else if (preload === "load" && nextTrack?.source === "youtube") {
+        const idleId: DeckId = activeDeckRef.current === "A" ? "B" : "A";
+        const idle = getPlayer(idleId); // only a ready player: a queued load would start at full volume
+        if (idle) {
+          idle.setVolume(0);
+          applyLoad(idleId, nextTrack.youtubeVideoId, true, computeDropEntrySec(nextTrack.durationSec));
+          loadedAheadRef.current = { deckId: idleId, videoId: nextTrack.youtubeVideoId };
+        }
+      }
       if (!nextTrack) {
         if (remaining <= YT_CROSSFADE_SEC) startFade(null, Math.max(0.5, remaining), null);
         return;
@@ -359,7 +391,7 @@ export function YouTubeDeckStage() {
       clearInterval(interval);
       unsubscribe();
     };
-  }, [startFade, getPlayer]);
+  }, [startFade, getPlayer, applyLoad, dropLoadedAhead]);
 
   return (
     <div className="hidden">

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import {
+  AUTO_CHECK_SEC,
   AUTO_DJ_OFF_FADE_SEC,
   MAX_ACTIVE_PLAY_SEC,
   MIN_ACTIVE_PLAY_SEC,
@@ -11,6 +12,8 @@ import {
   bestTempoRatio,
   brakeGainCurves,
   MAX_OVERLAP_SEC,
+  MIN_OVERLAP_SEC,
+  naturalEndDue,
   equalPowerCurves,
   quickOutCurves,
   isTempoRampEligible,
@@ -30,7 +33,7 @@ import { getLyricalFingerprint } from "@/lib/lyrics";
 import { cancelHypePhrase, speakHypePhrase } from "@/lib/wordPlay";
 import { shouldTriggerAmbience } from "@/lib/ambience";
 import { useDjWeights, LEARNING_NUDGE_UP, LEARNING_NUDGE_DOWN } from "@/lib/dj-weights";
-import { planMashup, MASHUP_COOLDOWN_SEC, type MashupPlan } from "@/lib/mashup-engine";
+import { mashupDue, mashupReturnStartRatio, planMashup, MASHUP_COOLDOWN_SEC, type MashupPlan } from "@/lib/mashup-engine";
 import { reverseSamples } from "@/lib/reverse-audio";
 import { resolveHotCues, upcomingDropCueAtSec } from "@/lib/hot-cues";
 import { createTimeStretchVoice, preloadTimeStretch, type TimeStretchVoice } from "@/lib/time-stretch";
@@ -287,7 +290,7 @@ const AMBIENT_RESUME_SETTLE_MS = 1500;
  * A Song Sync morph in progress. The playing track's own <audio> element is swapped, on one of its bar lines, for a
  * SoundTouchJS voice (real tempo/pitch control, unlike playbackRate), whose tempo and pitch are walked, bar by bar,
  * onto the incoming track's. The incoming track pre-rolls silently on the idle deck and is nudged into phase; then a
- * two-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
+ * one-bar volume hand-over runs and the incoming deck carries on at its own tempo and key.
  */
 interface ActiveSongSync {
   fromDeckId: DeckId;
@@ -2192,7 +2195,7 @@ export function DualDeckStage() {
             : plan.effect === "stutter-gate" || plan.effect === "scratch-chirp"
               ? stutterGateCurves()
               : plan.handOver === "quick-out"
-                ? quickOutCurves() // a plain overlap, held to two bars by the plan: the first song goes out before the second is full
+                ? quickOutCurves() // a plain overlap, held to a bar by the plan: the first song goes out before the second is full
                 : equalPowerCurves();
       fromNodes.gain.gain.cancelScheduledValues(now);
       toNodes.gain.gain.cancelScheduledValues(now);
@@ -2561,7 +2564,9 @@ export function DualDeckStage() {
         voiceGain.connect(masterGain);
 
         const now = ctx.currentTime;
-        const { outCurve, inCurve } = mashupGainCurves();
+        // The gains' last stretch and the incoming song's return to its own tempo and pitch start at the same point.
+        const returnStartRatio = mashupReturnStartRatio(plan.barsCount);
+        const { outCurve, inCurve } = mashupGainCurves(128, 0.15, returnStartRatio);
         fromNodes.gain.gain.cancelScheduledValues(now);
         fromNodes.gain.gain.setValueCurveAtTime(outCurve, now, plan.durationSec);
         voiceGain.gain.cancelScheduledValues(now);
@@ -2589,10 +2594,6 @@ export function DualDeckStage() {
         // already tempo/key-matched, so a static phrase is accurate here.
         useStore.getState().setActiveTransitionShortWhy("Mashing up a tempo + key match");
 
-        // Resolve phase starts at this fraction of the total duration — the
-        // last stretch of mashupGainCurves' own resolve taper, kept in sync
-        // so the tempo/pitch easing lands right as the gain hand-off does.
-        const resolveStartRatio = 0.7;
         const tick = () => {
           const m = mashupRef.current;
           if (!m) return;
@@ -2602,8 +2603,8 @@ export function DualDeckStage() {
           m.lastTickTime = nowMs;
 
           const progress = Math.min(1, (nowMs - m.startTime) / m.durationMs);
-          if (progress >= resolveStartRatio) {
-            const localProgress = (progress - resolveStartRatio) / (1 - resolveStartRatio);
+          if (progress >= returnStartRatio) {
+            const localProgress = (progress - returnStartRatio) / (1 - returnStartRatio);
             m.currentTempo = m.plan.tempoRatio + (1 - m.plan.tempoRatio) * localProgress;
             m.voice.setTempo(m.currentTempo);
             m.voice.setPitchSemitones(m.plan.pitchSemitones * (1 - localProgress));
@@ -2888,7 +2889,7 @@ export function DualDeckStage() {
      * DJ confirms or overrides the plan while the playing track's buffer decodes; then, on the playing track's next
      * bar line, its <audio> element is swapped for a SoundTouchJS voice whose tempo and pitch are walked, bar by bar,
      * onto the incoming track's (songSyncTick), the incoming track is pre-rolled silently and nudged into phase, and a
-     * plain two-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
+     * plain one-bar volume hand-over finishes it (completeSongSync). Resolves true once the morph is running, false
      * when there was no morph to do (no plan, stale, nothing decoded, no room): the caller then uses the ordinary
      * transition.
      */
@@ -2984,7 +2985,7 @@ export function DualDeckStage() {
         const barSrcSec = (4 * 60) / plan.bpmFrom;
         const entryRaw = report.mixInMs / 1000;
         const entryB = nextGridPointAfter(bAnalysis, Math.max(entryRaw, SONG_SYNC_MIN_ENTRY_SEC) - 0.01);
-        const { crossfadeSec } = songSyncHandOverTiming(plan.bpmTo, MAX_OVERLAP_SEC);
+        const { crossfadeSec } = songSyncHandOverTiming(plan.bpmTo, MAX_OVERLAP_SEC, MIN_OVERLAP_SEC);
         if (nextTrack.durationSec - entryB < crossfadeSec + 10) return false; // not enough of B left after the entry
         const note = review.listenerNote;
         useStore.getState().setSongSync({ ...initialSongSyncStatus(plan, nextTrack.title, "analyzing"), listenerNote: note });
@@ -3132,14 +3133,15 @@ export function DualDeckStage() {
     }
 
     /**
-     * Schedules the two-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. At a slow tempo two bars
-     * is longer than MAX_OVERLAP_SEC, so the hand-over starts late (the first song plays on alone) and still ends where the crossfade ends.
+     * Schedules the one-bar hand-over as native gain curves starting at the estimated crossfade start: the playing voice falls, the incoming deck rises, on the table in lib/songSync.ts. At a slow tempo a bar
+     * is longer than MAX_OVERLAP_SEC, so the hand-over starts late (the first song plays on alone) and still ends where the crossfade ends. At a fast one a bar is
+     * shorter than MIN_OVERLAP_SEC, so the hand-over runs past it.
      */
     function scheduleSongSyncCrossfade(s: ActiveSongSync, nowMs: number) {
       const ctx = audioCtxRef.current;
       const toNodes = deckNodesRef.current[s.toDeckId];
       if (!ctx || !toNodes || s.tXfWallMs == null) return;
-      const { handOverSec, startOffsetSec } = songSyncHandOverTiming(s.plan.bpmTo, MAX_OVERLAP_SEC);
+      const { handOverSec, startOffsetSec } = songSyncHandOverTiming(s.plan.bpmTo, MAX_OVERLAP_SEC, MIN_OVERLAP_SEC);
       const delaySec = Math.max(0.01, (s.tXfWallMs - nowMs) / 1000);
       const t0 = ctx.currentTime + delaySec + startOffsetSec;
       const curves = songSyncCrossfadeCurves();
@@ -4765,7 +4767,7 @@ export function DualDeckStage() {
         const plan = planSimpleFade(AUTO_DJ_OFF_FADE_SEC);
         const clampedWindow = Math.min(plan.windowSec, duration / 2);
         const plainLeadSec = nextTrack.source === "local" && incomingPending(nextTrack, 0) ? NATURAL_END_HOLD_LEAD_SEC : 0;
-        if (duration - currentTime <= clampedWindow + plainLeadSec) {
+        if (naturalEndDue(duration - currentTime, clampedWindow, plainLeadSec)) {
           if (nextTrack.source !== "local") {
             fadeThenAdvance(clampedWindow);
           } else {
@@ -4846,7 +4848,7 @@ export function DualDeckStage() {
             mashupPlanCacheRef.current = { pairKey, plan };
           }
           const mashupPlan = mashupPlanCacheRef.current.plan;
-          if (mashupPlan && duration - currentTime <= mashupPlan.durationSec) {
+          if (mashupPlan && mashupDue(currentTime, duration, mashupPlan.durationSec)) {
             void startMashup(nextTrack, mashupPlan);
             return;
           }
@@ -4931,7 +4933,7 @@ export function DualDeckStage() {
       // that could otherwise fire well before a track's had any real airtime.
       // A song that is still being fetched moves the natural-end start earlier by the hold's room (see NATURAL_END_HOLD_LEAD_SEC); a ready one starts at the usual moment.
       const naturalEndLeadSec = nextTrack.source === "local" && incomingPending(nextTrack, plan.incomingEntryOffsetSec) ? NATURAL_END_HOLD_LEAD_SEC : 0;
-      const nearNaturalEnd = duration - currentTime <= clampedWindow + naturalEndLeadSec;
+      const nearNaturalEnd = naturalEndDue(duration - currentTime, clampedWindow, naturalEndLeadSec);
       const pastActiveCap = currentTime >= MAX_ACTIVE_PLAY_SEC - clampedWindow;
       const voiceCutoffAtSec =
         STEM_FEATURES_ENABLED && state.voiceCut.enabled ? voiceCutoffSec(state.trackVoiceMaps[track.id], duration) : null;
@@ -5151,7 +5153,7 @@ export function DualDeckStage() {
       trySmartFx();
       tryAutoFx();
       tryHalloweenAmbientLayer();
-    }, 500);
+    }, AUTO_CHECK_SEC * 1000);
 
     const unsubscribe = useStore.subscribe((state, prevState) => {
       // "Halloween Layers" sliders: apply to the live gain nodes right away
