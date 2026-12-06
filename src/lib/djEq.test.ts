@@ -53,6 +53,14 @@ describe("planEqMove: when a move is supported", () => {
     expect(move.reason).toMatch(/drop in \d+ bars/);
   });
 
+  it("brings the bass back on a drop when the low end is cut, but not when it is already in place", () => {
+    const a = analysis({ buildDropPairs: [{ buildAtSec: 100, dropAtSec: 140 }] });
+    expect(planEqMove(ctx({ analysis: a, currentTimeSec: 136, currentLowDb: -24 }))?.kind).toBe("bass-return-on-drop");
+    // nothing to bring back, so no bass return is claimed: the peak gets a real move (a high lift) instead
+    expect(planEqMove(ctx({ analysis: a, currentTimeSec: 136, currentLowDb: 0 }))?.kind).toBe("high-lift-in-peak");
+    expect(planEqMove(ctx({ analysis: a, currentTimeSec: 136, currentLowDb: -0.5 }))?.kind).toBe("high-lift-in-peak");
+  });
+
   it("lifts the highs in a peak with nothing else going on", () => {
     const a = analysis({ buildDropPairs: [] });
     const move = planEqMove(ctx({ analysis: a, currentTimeSec: 150 }))!;

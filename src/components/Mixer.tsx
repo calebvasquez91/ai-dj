@@ -1,16 +1,18 @@
 "use client";
 
 import { useStore } from "@/lib/store";
+import { AiDjBoard } from "@/components/AiDjBoard";
 import { ChannelStrip } from "@/components/ChannelStrip";
 import { Crossfader } from "@/components/Crossfader";
 import { CloseIcon, MicIcon } from "@/components/Icons";
 
 /**
- * A live, read-only view of the AI's own mixing — the low-EQ cut, filter
- * sweep, output level, and crossfader position DualDeckStage.tsx's real
- * transition automation is actually driving, for both decks side by side.
- * Nothing here is user-adjustable; the user's only input into a mix is Mix
- * Now or the Auto-DJ toggle.
+ * A live view of the AI's own mixing — the low-EQ cut, filter sweep, output
+ * level, and crossfader position DualDeckStage.tsx's real transition
+ * automation is actually driving, for both decks side by side. The channel
+ * strips and crossfader are read-only; the user's input into a mix is Mix Now
+ * or the Auto-DJ toggle. The AI DJ board on top is the exception: its feed
+ * shows what the DJ does, and its EQ board is the user's to play.
  */
 /** `embedded`: the mixer without its overlay (no backdrop, no close button, shown whether or not the overlay is open), for the Now Playing sheet's DJ tab. */
 export function Mixer({ embedded = false }: { embedded?: boolean } = {}) {
@@ -46,8 +48,9 @@ export function Mixer({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
         <p className="text-xs text-muted -mt-2">
           A live view of the AI&apos;s own mixing — press Mix Now or turn on Auto-DJ to watch the crossfader, filter,
-          and EQ move on their own. Nothing here is draggable.
+          and EQ move on their own. The AI DJ board shows each move as it happens, and its EQ sliders are yours to play.
         </p>
+        <AiDjBoard />
         <div className="flex flex-wrap items-start justify-center gap-4">
           <ChannelStrip deckId="A" />
           <ChannelStrip deckId="B" />

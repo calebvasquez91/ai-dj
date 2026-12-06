@@ -54,6 +54,10 @@ import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
 import { ALIGNED_MAX_HOLD_MS, incomingIsLoading, incomingIsReady, MAX_INCOMING_HOLD_MS, NATURAL_END_HOLD_LEAD_SEC, needsEntrySeek, shouldHoldForIncoming, shouldPreloadNext, type IncomingState } from "@/lib/nextTrackPreload";
 import { playbackUrl } from "@/lib/instrumentalMode";
 import { runDjEqTick } from "@/lib/djEq";
+import { applySongMove, planSongMove, SONG_MOVE_LABELS } from "@/lib/djSongMoves";
+import { useDjActivity } from "@/lib/djActivityStore";
+import { bandTarget, EQ_BANDS, handoffActive, type EqBand } from "@/lib/eqBoard";
+import { useEqBoard } from "@/lib/eqBoardStore";
 import { manualStutter, planStutter, scheduleStutter, stutterNoteFor, STUTTER_MIN_DECK_LEVEL, type StutterMove } from "@/lib/stutter";
 import { planScratchOverSong } from "@/lib/scratch";
 import { playScratch } from "@/lib/scratchAudio";
@@ -1104,12 +1108,16 @@ export function DualDeckStage() {
     onTick: ({ analysis, ctx, nodes, other, el, durationSec, newSong, moves }) => {
       if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null };
       if (!moves.settings.djEq) return;
+      // the listener has the EQ for a few bars after touching the EQ board: the DJ keeps its hands off, then goes back to its own moves. The one exception is
+      // a low cut the DJ made itself (cutAtSec is set; the listener taking the bass clears it): bringing that bass back is never left undone.
+      if (eqState.current.cutAtSec == null && handoffActive(useEqBoard.getState().touchedAtMs, Date.now(), analysis.bpm)) return;
       const move = runDjEqTick({
         analysis,
         durationSec,
         currentTimeSec: el.currentTime,
         lastMoveAtSec: eqState.current.lastMoveAtSec,
         cutAtSec: eqState.current.cutAtSec,
+        currentLowDb: nodes.lowShelf.gain.value,
         target: { lowShelfGain: nodes.lowShelf.gain, highShelfGain: nodes.eqHigh.gain, incomingLowShelfGain: other?.lowShelf.gain ?? null },
         ctxNow: ctx.currentTime,
         playbackRate: el.playbackRate || 1,
@@ -1119,9 +1127,91 @@ export function DualDeckStage() {
       // a low cut stays on the books until the bass is brought back
       const cutAtSec = move.kind === "low-cut-into-build" ? move.startSec : move.kind === "bass-return-on-drop" ? null : eqState.current.cutAtSec;
       eqState.current = { lastMoveAtSec: move.startSec, cutAtSec };
+      // the hand-off is over (the tick above would have returned): whatever the listener left on the board is no longer what the deck is doing
+      useEqBoard.getState().releaseBands([...(move.lowDb !== undefined ? (["low"] as const) : []), ...(move.highDb !== undefined ? (["high"] as const) : [])]);
       moves.setReadout("eq", `${move.kind.replace(/-/g, " ")} (${move.reason})`);
     },
   });
+
+  // More DJ moves over a song (lib/djSongMoves.ts), under the same "DJ EQ moves" switch: a high-pass filter sweep into a drop, and a one-bar mid dip before the next
+  // one, each on the build/drop pairs the song's analysis found. Held off for the hand-off after a touch of the EQ board, like the EQ moves. The filter's type
+  // cannot be scheduled, so the move is handed over only when it is about to begin, and the filter goes back to neutral just after it.
+  const songMoveState = useRef<{ lastMoveAtSec: number | null }>({ lastMoveAtSec: null });
+  useDjMoveLoop<DeckNodes>({
+    enabled: DJ_EQ_ENABLED,
+    intervalMs: 150,
+    ...djMoveRefs,
+    onTick: ({ analysis, ctx, nodes, el, durationSec, newSong, moves }) => {
+      if (newSong) songMoveState.current = { lastMoveAtSec: null };
+      if (!moves.settings.djEq) return;
+      if (handoffActive(useEqBoard.getState().touchedAtMs, Date.now(), analysis.bpm)) return;
+      const move = planSongMove({ analysis, durationSec, currentTimeSec: el.currentTime, lastMoveAtSec: songMoveState.current.lastMoveAtSec });
+      if (!move) return;
+      const rate = Math.max(0.1, el.playbackRate || 1);
+      const startCtx = ctx.currentTime + (move.startSec - el.currentTime) / rate;
+      const dropCtx = ctx.currentTime + (move.dropSec - el.currentTime) / rate;
+      const filter = nodes.filter;
+      const endCtx = applySongMove({ filterFrequency: filter.frequency, setFilterType: (type) => { filter.type = type; }, midGain: nodes.eqMid.gain }, move, startCtx, dropCtx, ctx.currentTime);
+      songMoveState.current.lastMoveAtSec = move.startSec;
+      const text = `${SONG_MOVE_LABELS[move.kind]} (${move.reason})`;
+      if (move.kind === "filter-sweep-into-drop") {
+        useDjActivity.getState().push("filter", text);
+        // back to neutral once the sweep has let go (a mix that has begun since owns the filter and sets it itself)
+        window.setTimeout(() => {
+          if (!useStore.getState().isTransitioning && filter.type === "highpass") filter.type = "allpass";
+        }, Math.max(0, (endCtx - ctx.currentTime) * 1000) + 50);
+      } else {
+        useEqBoard.getState().releaseBands(["mid"]);
+        moves.setReadout("eq", text);
+      }
+    },
+  });
+
+  // The mini EQ board (lib/eqBoard.ts): what the listener plays by hand is written to the playing deck's three EQ filters, band by band as each changes. A
+  // change cancels the DJ's own scheduled move on that band, and drops a low cut the DJ had not yet undone (the listener has the bass now). A new song starts flat
+  // (the deck's filters are reset with it). The board is read-only while a mix is running: the transition owns the filters then.
+  useEffect(() => {
+    let prev = { values: useEqBoard.getState().values, kills: useEqBoard.getState().kills, seq: useEqBoard.getState().userSeq };
+    return useEqBoard.subscribe((s) => {
+      const before = prev;
+      prev = { values: s.values, kills: s.kills, seq: s.userSeq };
+      // only the listener's own changes are written; the board going flat by itself (a new song, the DJ taking over) must not undo the DJ's moves
+      if (s.userSeq === before.seq) return;
+      const ctx = audioCtxRef.current;
+      const nodes = deckNodesRef.current[activeDeckRef.current];
+      if (!ctx || !nodes || useStore.getState().isTransitioning) return;
+      const now = ctx.currentTime;
+      const params: Record<EqBand, AudioParam> = { low: nodes.lowShelf.gain, mid: nodes.eqMid.gain, high: nodes.eqHigh.gain };
+      for (const band of EQ_BANDS) {
+        const target = bandTarget(s, band);
+        if (target === bandTarget(before, band)) continue;
+        const param = params[band];
+        param.cancelScheduledValues(now);
+        param.setValueAtTime(param.value, now);
+        param.linearRampToValueAtTime(target, now + 0.03);
+        if (band === "low") eqState.current.cutAtSec = null;
+      }
+    });
+  }, [audioCtxRef, deckNodesRef, activeDeckRef]);
+  useEffect(() => {
+    const board = useEqBoard.getState();
+    // Only a mix resets the decks' own filters. A song that starts any other way (Next, picking a song) would keep what the listener left on the EQ, with the
+    // board saying flat, so write flat to both decks here. A mix that is running resets its decks itself when it ends.
+    const touched = board.touchedAtMs != null || EQ_BANDS.some((b) => board.held[b] || board.kills[b] || board.values[b] !== 0);
+    const ctx = audioCtxRef.current;
+    if (touched && ctx && !useStore.getState().isTransitioning) {
+      for (const id of ["A", "B"] as const) {
+        const nodes = deckNodesRef.current[id];
+        if (!nodes) continue;
+        for (const param of [nodes.lowShelf.gain, nodes.eqMid.gain, nodes.eqHigh.gain]) {
+          param.cancelScheduledValues(ctx.currentTime);
+          param.setValueAtTime(0, ctx.currentTime);
+        }
+      }
+      eqState.current.cutAtSec = null;
+    }
+    board.resetForNewSong();
+  }, [currentTrack?.id, audioCtxRef, deckNodesRef]);
 
   // Stutter (lib/stutter.ts): at an energy peak or a drop, no more than once every 16 bars, never in the last 30 seconds of a song or on a deck that is
   // being faded; the deck's own delay line repeats one slice on the beat. The "Stutter now" button does the same on the next beat.
@@ -5521,6 +5611,9 @@ export function DualDeckStage() {
 
         store.setDeckEqLowDb(id, nodes.lowShelf.gain.value);
         store.setDeckFilterPos(id, filterStateToKnobPos(nodes.filter.type, nodes.filter.frequency.value));
+
+        // the EQ board shows the playing deck's real bands: the listener's moves and the DJ's alike
+        if (id === activeDeckRef.current) useEqBoard.getState().setLive({ low: nodes.lowShelf.gain.value, mid: nodes.eqMid.gain.value, high: nodes.eqHigh.gain.value });
 
         const el = deckEl(id);
         if (el && !el.paused) {

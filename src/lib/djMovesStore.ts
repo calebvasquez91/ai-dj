@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { useDjActivity } from "@/lib/djActivityStore";
 import { DJ_MOVE_DEFAULTS, loadDjMoveSettings, saveDjMoveSettings, type DjMoveSettings } from "@/lib/djMoveSettings";
 
 export type DjMoveKind = "eq" | "stutter" | "scratch" | "echoOut" | "bridge";
@@ -36,5 +37,7 @@ export const useDjMoves = create<DjMovesState>((set, get) => ({
   },
   setReadout: (kind, text) => {
     if (get().readout[kind] !== text) set({ readout: { ...get().readout, [kind]: text } });
+    // each planned move is also a line in the AI DJ board's feed
+    if (text) useDjActivity.getState().push(kind, text);
   },
 }));

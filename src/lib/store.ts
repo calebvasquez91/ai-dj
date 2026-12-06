@@ -25,6 +25,7 @@ import {
 import { pickFallbackTransitionFx, type AiFxBoardState, type AiFxCandidate, type AiFxTrackProfile } from "@/lib/ai-fx";
 import { RECENT_TRANSITIONS_KEPT, planArgsFromState, planTransition } from "@/lib/mix-engine";
 import { useDjWeights } from "@/lib/dj-weights";
+import { useDjActivity } from "@/lib/djActivityStore";
 import { TRANSITION_FX_ENABLED, buildSyncReport, candidateSyncSummary } from "@/lib/syncEngine";
 import { jsonInit, syncRequest } from "@/lib/syncRequest";
 import { getEligibleFX } from "@/lib/fxAffinity";
@@ -1076,7 +1077,11 @@ export const useStore = create<PlayerState>()(
       setDjVarietyBias: (enabled) => set({ djVarietyBias: enabled }),
       setQuantizeEnabled: (enabled) => set({ quantizeEnabled: enabled }),
       setActiveTransitionRationale: (rationale) => set({ activeTransitionRationale: rationale }),
-      setActiveTransitionShortWhy: (shortWhy) => set({ activeTransitionShortWhy: shortWhy }),
+      setActiveTransitionShortWhy: (shortWhy) => {
+        // every mix, whatever kind, starts by saying what it is: the AI DJ board's feed shows it
+        if (shortWhy) useDjActivity.getState().push("transition", shortWhy);
+        set({ activeTransitionShortWhy: shortWhy });
+      },
       setInstrumentalMode: (on) => {
         saveInstrumentalMode(on);
         set({ instrumentalMode: on });

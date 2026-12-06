@@ -39,7 +39,7 @@ export function DjMoveSettingsSection() {
         DJ moves
       </h2>
       {SEED_RADIO_ENABLED && <Toggle label="Radio: after a song played on its own, keep playing songs that go with it" checked={settings.autoRadio} onChange={(autoRadio) => update({ autoRadio })} />}
-      {DJ_EQ_ENABLED && <Toggle label="DJ EQ moves (you can still use manual EQ)" checked={settings.djEq} onChange={(djEq) => update({ djEq })} />}
+      {DJ_EQ_ENABLED && <Toggle label="DJ EQ moves: bass cuts, high lifts, filter sweeps and mid dips (the EQ board stays yours: touch it and the DJ steps back for 8 bars)" checked={settings.djEq} onChange={(djEq) => update({ djEq })} />}
       {STUTTER_ENABLED && (
         <>
           <Toggle label="Stutter" checked={settings.stutter} onChange={(stutter) => update({ stutter })} />
