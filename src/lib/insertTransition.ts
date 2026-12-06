@@ -85,6 +85,8 @@ export function isHardPair(a: TempoFields, b: TempoFields): boolean {
 
 /** What the listener has set for the coming mix, as far as it bears on inserts. */
 export interface InsertGate {
+  /** The build's Song Sync switch (SONG_SYNC_ENABLED): off removes the whole feature, inserts included, and hides the panel that could turn them off. */
+  songSyncEnabled: boolean;
   /** Song Sync "Auto": off means the ordinary transitions run. */
   songSyncAuto: boolean;
   songSyncInserts: boolean;
@@ -96,7 +98,7 @@ export interface InsertGate {
 }
 
 export function insertsAllowed(gate: InsertGate): boolean {
-  return gate.songSyncAuto && gate.songSyncInserts && !gate.forcedTransitionId && gate.rerolledTransitionIds.length === 0 && !gate.genreOwnsPair;
+  return gate.songSyncEnabled && gate.songSyncAuto && gate.songSyncInserts && !gate.forcedTransitionId && gate.rerolledTransitionIds.length === 0 && !gate.genreOwnsPair;
 }
 
 // ---------------------------------------------------------------------------

@@ -4393,6 +4393,7 @@ export function DualDeckStage() {
       const nextId = state.queue[0]?.id;
       if (!currentId || !nextId || !(state.fxLevel > 0)) return null;
       const allowed = insertsAllowed({
+        songSyncEnabled: SONG_SYNC_ENABLED,
         songSyncAuto: state.songSyncAuto,
         songSyncInserts: state.songSyncInserts,
         forcedTransitionId: state.forcedTransitionId,
@@ -4637,6 +4638,8 @@ export function DualDeckStage() {
 
       useStore.getState().setForcedTransitionId(null);
       useStore.getState().clearRerolledTransitionIds();
+      // kept to hand back if a pause cancels the performance before the cut: a style that was never heard doesn't count as the last one
+      const memoryBefore = insertMemoryRef.current;
       insertMemoryRef.current = rememberInsert(insertMemoryRef.current, ready.style, ready.soundId);
       job.status = "performing";
       job.manual = false;
@@ -4681,8 +4684,11 @@ export function DualDeckStage() {
         lastTickCtx = ctx.currentTime;
         if (!useStore.getState().isPlaying) {
           // Paused: before the cut the playing song is given back untouched; after it the next song is already the one playing.
-          if (sinceCut < 0) cancelTransition();
-          else {
+          // (a background tab looks only about once a second, so the clock alone can say the cut has passed when the playing song never reached it)
+          if (sinceCut < 0 || fromEl.currentTime < plan.cut.sec - 0.1) {
+            insertMemoryRef.current = memoryBefore;
+            cancelTransition();
+          } else {
             stopOverlayNodes(transition.overlayNodes);
             toEl.pause();
             // not heard yet: it waits on its entry point
@@ -5262,6 +5268,14 @@ export function DualDeckStage() {
         applyLearningNudge(track, nextTrack, latest, activeEl?.currentTime ?? null, plan);
         startTransition(nextTrack, plan);
       };
+      // What Mix Now does when no sound insert can be played: the Song Sync morph (Auto on; a pinned transition, or nothing to morph, keeps the ordinary mix), as it did before inserts.
+      const mixWithoutInsert = () => {
+        const now = useStore.getState();
+        if (SONG_SYNC_ENABLED && now.songSyncAuto && !now.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, now.genrePlan, track.id, nextTrack.id)) {
+          if (transitionRef.current || mashupRef.current || songSyncRef.current || songSyncStartingRef.current) return;
+          manualSongSync(ordinaryMixNow);
+        } else ordinaryMixNow();
+      };
       // A pair too far apart to morph: Mix Now plays a sound insert on the next good line. A second press while it lines up takes the ordinary mix at once.
       const latestState = useStore.getState();
       if (insertRef.current?.manual && insertRef.current.status !== "off") {
@@ -5271,17 +5285,12 @@ export function DualDeckStage() {
       }
       // (while paused there is no line to wait for: the ordinary mix starts at once)
       if (activeEl && latestState.isPlaying && insertSoundsNow(latestState) && isHardPair(getAnalysis(track.id), getAnalysis(nextTrack.id))) {
-        insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, ordinaryMixNow);
+        insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, mixWithoutInsert);
         latestState.setInsertMixPending(true);
         if (tryInsert(track, nextTrack, activeEl.currentTime, activeEl.duration)) return;
-        if (insertRef.current?.status === "off") return; // it gave up and has already run the ordinary mix
+        if (insertRef.current?.status === "off") return; // it gave up and has already run the mix that replaces it
       }
-      // Song Sync Mode (Auto on) makes Mix Now a morph too; a pinned transition, or nothing to morph, keeps the ordinary mix.
-      if (SONG_SYNC_ENABLED && state.songSyncAuto && !state.forcedTransitionId && !genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, state.genrePlan, track.id, nextTrack.id)) {
-        manualSongSync(ordinaryMixNow);
-        return;
-      }
-      ordinaryMixNow();
+      mixWithoutInsert();
     });
 
     const elA = audioARef.current;

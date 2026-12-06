@@ -457,6 +457,7 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
   const songSyncAuto = useStore((s) => s.songSyncAuto);
   const songSyncInserts = useStore((s) => s.songSyncInserts);
   const autoDjEnabled = useStore((s) => s.autoDjEnabled);
+  const playing = useStore((s) => s.isPlaying);
   const fxLibrary = useStore((s) => s.fxLibrary);
   const fxLevel = useStore((s) => s.fxLevel);
   const genrePlan = useStore((s) => s.genrePlan);
@@ -536,12 +537,14 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
   // A pair too far apart to morph gets a sound insert (lib/insertTransition.ts), on the same test DualDeckStage makes.
   const insertNext = useMemo(() => {
     if (currentTrack?.source !== "local" || nextTrack?.source !== "local" || !currentAnalysis || !nextAnalysis || !(fxLevel > 0)) return false;
+    // paused, Mix Now has no bar line to wait for and mixes the ordinary way at once; with Auto-DJ on, the mix itself still gets its insert
+    if (!playing && !autoDjEnabled) return false;
     const genreOwnsPair = genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, genrePlan, currentTrack.id, nextTrack.id);
-    if (!insertsAllowed({ songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, genreOwnsPair })) return false;
+    if (!insertsAllowed({ songSyncEnabled: SONG_SYNC_ENABLED, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, genreOwnsPair })) return false;
     if (!isHardPair(currentAnalysis, nextAnalysis)) return false;
     const sounds = insertSoundsByStyle(getEligibleFX(fxLibrary, spooky));
     return INSERT_STYLES.some((style) => sounds[style].length > 0);
-  }, [currentTrack, nextTrack, currentAnalysis, nextAnalysis, fxLevel, genrePlan, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, fxLibrary, spooky]);
+  }, [currentTrack, nextTrack, currentAnalysis, nextAnalysis, fxLevel, playing, autoDjEnabled, genrePlan, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, fxLibrary, spooky]);
 
   // With Song Sync Mode on, the next mix is the morph (lib/songSync.ts), so the readout says what the morph will do,
   // not the ordinary transition's "a shift would help; not applied" advice. A pair with nothing to morph keeps the ordinary readout.

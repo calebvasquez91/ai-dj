@@ -115,11 +115,12 @@ describe("which pairs are hard to sync", () => {
 });
 
 describe("insertsAllowed: what the listener has asked for", () => {
-  const open: InsertGate = { songSyncAuto: true, songSyncInserts: true, forcedTransitionId: null, rerolledTransitionIds: [], genreOwnsPair: false };
+  const open: InsertGate = { songSyncEnabled: true, songSyncAuto: true, songSyncInserts: true, forcedTransitionId: null, rerolledTransitionIds: [], genreOwnsPair: false };
   it("allows an insert with both switches on and nothing else chosen", () => {
     expect(insertsAllowed(open)).toBe(true);
   });
   it.each<[string, Partial<InsertGate>]>([
+    ["the build has Song Sync switched off", { songSyncEnabled: false }],
     ["Auto is off", { songSyncAuto: false }],
     ["inserts are off", { songSyncInserts: false }],
     ["a transition was picked", { forcedTransitionId: "echo-out" }],
