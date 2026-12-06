@@ -6,6 +6,7 @@ import { useDjBoard } from "@/lib/djBoardStore";
 import { HOLD_CANCEL_PX, HOLD_TO_PICK_MS, PAD_COUNT, recordLabel } from "@/lib/djBoardPads";
 import { getEligibleFX, isHalloweenFx } from "@/lib/fxAffinity";
 import { CloseIcon } from "@/components/Icons";
+import { EqBoard } from "@/components/EqBoard";
 import { SoundPicker } from "@/components/SoundPicker";
 import { Turntable } from "@/components/Turntable";
 import type { FxSound } from "@/types/music";
@@ -278,6 +279,8 @@ export function DjBoard() {
             );
           })}
         </div>
+
+        <EqBoard compact />
 
         <div className="flex flex-wrap items-center gap-4">
           <Turntable

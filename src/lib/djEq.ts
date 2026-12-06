@@ -52,7 +52,12 @@ export interface EqContext {
   minEnergy?: number;
   /** Where in the song a low cut started that has not been undone yet, or null/undefined when the low end is in place. While it is set, the planner's only job is to bring the bass back. */
   cutAtSec?: number | null;
+  /** The low shelf's level on the playing deck right now (dB), when the caller can read it. With the bass already in place a "bass return" would change nothing, so none is planned. */
+  currentLowDb?: number;
 }
+
+/** A low shelf above this is "in place" (a bass return has nothing to bring back). */
+export const EQ_BASS_IN_PLACE_DB = -1;
 
 /** A low cut that has lasted this many bars without a drop to bring the bass back is undone anyway (the build is over). */
 export const EQ_MAX_CUT_BARS = 16;
@@ -149,7 +154,8 @@ export function planEqMove(ctx: EqContext): EqMove | null {
         });
       }
     }
-    if (pair.dropAtSec >= now && pair.dropAtSec <= horizon) {
+    const bassIsCut = ctx.currentLowDb === undefined || ctx.currentLowDb < EQ_BASS_IN_PLACE_DB;
+    if (bassIsCut && pair.dropAtSec >= now && pair.dropAtSec <= horizon) {
       const start = nextBoundary(analysis, pair.dropAtSec - 1e-3, "bar");
       if (start != null) {
         const rampBeats = rampBeatsFor(bpm, 1);
