@@ -29,7 +29,10 @@ import { DjMovesReadout } from "@/components/DjMovesReadout";
 import { GenreTransitionReadout } from "@/components/GenreTransitionReadout";
 import { InstrumentalModeToggle } from "@/components/InstrumentalModeToggle";
 import type { WaveformColors } from "@/lib/waveformColors";
-import { SONG_SYNC_ENABLED, STEM_FEATURES_ENABLED, SYNC_TEST_ENABLED } from "@/lib/featureFlags";
+import { GENRE_TRANSITIONS_ENABLED, SONG_SYNC_ENABLED, STEM_FEATURES_ENABLED, SYNC_TEST_ENABLED } from "@/lib/featureFlags";
+import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
+import { getEligibleFX } from "@/lib/fxAffinity";
+import { INSERT_STYLES, insertsAllowed, insertSoundsByStyle, isHardPair } from "@/lib/insertTransition";
 import { voiceCutoffSec } from "@/lib/voiceMap";
 import { EnergyGraph } from "@/components/EnergyGraph";
 import { resampleBuckets } from "@/lib/resample";
@@ -452,6 +455,13 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
   const aiNextPickTrackId = useStore((s) => s.aiNextPickTrackId);
   const aiNextPickTransitionNote = useStore((s) => s.aiNextPickTransitionNote);
   const songSyncAuto = useStore((s) => s.songSyncAuto);
+  const songSyncInserts = useStore((s) => s.songSyncInserts);
+  const autoDjEnabled = useStore((s) => s.autoDjEnabled);
+  const playing = useStore((s) => s.isPlaying);
+  const fxLibrary = useStore((s) => s.fxLibrary);
+  const fxLevel = useStore((s) => s.fxLevel);
+  const genrePlan = useStore((s) => s.genrePlan);
+  const spooky = useStore((s) => s.activePlaylistTheme === "spooky");
 
   const nextTrack = queue[0] ?? null;
   const currentAnalysis = currentTrack ? trackAnalysis[currentTrack.id] : undefined;
@@ -524,13 +534,25 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
     });
   }, [currentTrack, nextTrack, preview, currentAnalysis, nextAnalysis, currentTimeSec, stemAvailability, voiceCutEnabled, currentVoiceMap]);
 
+  // A pair too far apart to morph gets a sound insert (lib/insertTransition.ts), on the same test DualDeckStage makes.
+  const insertNext = useMemo(() => {
+    if (currentTrack?.source !== "local" || nextTrack?.source !== "local" || !currentAnalysis || !nextAnalysis || !(fxLevel > 0)) return false;
+    // paused, Mix Now has no bar line to wait for and mixes the ordinary way at once; with Auto-DJ on, the mix itself still gets its insert
+    if (!playing && !autoDjEnabled) return false;
+    const genreOwnsPair = genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, genrePlan, currentTrack.id, nextTrack.id);
+    if (!insertsAllowed({ songSyncEnabled: SONG_SYNC_ENABLED, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, genreOwnsPair })) return false;
+    if (!isHardPair(currentAnalysis, nextAnalysis)) return false;
+    const sounds = insertSoundsByStyle(getEligibleFX(fxLibrary, spooky));
+    return INSERT_STYLES.some((style) => sounds[style].length > 0);
+  }, [currentTrack, nextTrack, currentAnalysis, nextAnalysis, fxLevel, playing, autoDjEnabled, genrePlan, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, fxLibrary, spooky]);
+
   // With Song Sync Mode on, the next mix is the morph (lib/songSync.ts), so the readout says what the morph will do,
   // not the ordinary transition's "a shift would help; not applied" advice. A pair with nothing to morph keeps the ordinary readout.
   const songSyncPreview = useMemo(() => {
-    if (!SONG_SYNC_ENABLED || !songSyncAuto || !syncReport) return null;
+    if (!SONG_SYNC_ENABLED || !songSyncAuto || !syncReport || insertNext) return null;
     const planned = planSongSync(syncReport);
     return planned.ok ? planned.plan : null;
-  }, [syncReport, songSyncAuto]);
+  }, [syncReport, songSyncAuto, insertNext]);
 
   if (!open && !embedded) return null;
 
@@ -737,6 +759,12 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
               )}
               {isTransitioning && <span className="text-accent-pink font-semibold">Mixing now…</span>}
             </div>
+            {insertNext && !isTransitioning && (
+              <p className="text-xs font-semibold text-accent-purple" data-testid="insert-preview">
+                Too far apart to morph: {autoDjEnabled ? "this mix gets" : "Mix Now plays"} a sound insert (spinback, riser or echo wash) instead of the
+                transition below. Pick a transition, or press Try another, for an ordinary mix.
+              </p>
+            )}
             <p className="text-xs text-muted">
               {isTransitioning && activeTransitionRationale ? activeTransitionRationale : preview.rationale}
             </p>

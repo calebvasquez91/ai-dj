@@ -156,7 +156,7 @@ describe("the deck stage never loads the incoming song at the last moment any mo
     // direct assignments to an incoming deck's src are gone; only the helper and the preload set it
     expect(stage).not.toMatch(/toEl\.src\s*=/);
     expect(stage).not.toMatch(/idleEl\.src\s*=\s*playUrl\(m\./);
-    expect((stage.match(/attachIncomingSource\(/g) ?? []).length).toBe(4); // the definition and three call sites: a transition, a mashup hand-off, the Song Sync pre-roll
+    expect((stage.match(/attachIncomingSource\(/g) ?? []).length).toBe(5); // the definition and four call sites: a transition, a mashup hand-off, the Song Sync pre-roll, a sound insert
   });
 
   it("the preload runs from the same periodic handler that decides to start a transition, and clears with the idle deck", () => {
