@@ -32,7 +32,7 @@ import type { WaveformColors } from "@/lib/waveformColors";
 import { GENRE_TRANSITIONS_ENABLED, SONG_SYNC_ENABLED, STEM_FEATURES_ENABLED, SYNC_TEST_ENABLED } from "@/lib/featureFlags";
 import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
 import { getEligibleFX } from "@/lib/fxAffinity";
-import { INSERT_STYLES, insertsAllowed, insertSoundsByStyle, isHardPair } from "@/lib/insertTransition";
+import { INSERT_STYLES, insertsAllowed, insertSoundsByStyle, pairInsert } from "@/lib/insertTransition";
 import { voiceCutoffSec } from "@/lib/voiceMap";
 import { EnergyGraph } from "@/components/EnergyGraph";
 import { resampleBuckets } from "@/lib/resample";
@@ -534,16 +534,17 @@ export function DeckView({ embedded = false }: { embedded?: boolean } = {}) {
     });
   }, [currentTrack, nextTrack, preview, currentAnalysis, nextAnalysis, currentTimeSec, stemAvailability, voiceCutEnabled, currentVoiceMap]);
 
-  // A pair too far apart to morph gets a sound insert (lib/insertTransition.ts), on the same test DualDeckStage makes.
+  // Some pairs get a sound insert (lib/insertTransition.ts pairInsert), on the same test DualDeckStage makes.
   const insertNext = useMemo(() => {
     if (currentTrack?.source !== "local" || nextTrack?.source !== "local" || !currentAnalysis || !nextAnalysis || !(fxLevel > 0)) return false;
     // paused, Mix Now has no bar line to wait for and mixes the ordinary way at once; with Auto-DJ on, the mix itself still gets its insert
     if (!playing && !autoDjEnabled) return false;
     const genreOwnsPair = genrePlanSkipsSongSync(GENRE_TRANSITIONS_ENABLED, genrePlan, currentTrack.id, nextTrack.id);
     if (!insertsAllowed({ songSyncEnabled: SONG_SYNC_ENABLED, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, genreOwnsPair })) return false;
-    if (!isHardPair(currentAnalysis, nextAnalysis)) return false;
+    const pairing = pairInsert({ tags: currentTrack.tags, analysis: currentAnalysis }, { tags: nextTrack.tags, analysis: nextAnalysis });
+    if (!pairing) return false;
     const sounds = insertSoundsByStyle(getEligibleFX(fxLibrary, spooky));
-    return INSERT_STYLES.some((style) => sounds[style].length > 0);
+    return pairing.only ? sounds[pairing.only].length > 0 : INSERT_STYLES.some((style) => sounds[style].length > 0);
   }, [currentTrack, nextTrack, currentAnalysis, nextAnalysis, fxLevel, playing, autoDjEnabled, genrePlan, songSyncAuto, songSyncInserts, forcedTransitionId, rerolledTransitionIds, fxLibrary, spooky]);
 
   // With Song Sync Mode on, the next mix is the morph (lib/songSync.ts), so the readout says what the morph will do,

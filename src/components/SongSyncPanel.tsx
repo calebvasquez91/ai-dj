@@ -18,7 +18,7 @@ import {
  * Button: SYNC (idle) -> ANALYZING... (the sync report is being built and the AI DJ confirms the plan) -> MORPHING
  * (with a progress bar by bar) -> LOCKED (the playing track now matches the next one's tempo and key, and the
  * crossfade runs). Auto: when on, every automatic transition is the morph; when off the ordinary transitions run and
- * SYNC only acts when pressed.
+ * SYNC only acts when pressed. Songs tagged with a pace can get a transition sound instead (lib/insertTransition.ts pairInsert).
  */
 
 type ButtonState = "off" | "analyzing" | "morphing" | "locked";
@@ -107,7 +107,7 @@ export function SongSyncPanel() {
           />
           Auto
         </label>
-        <label className={`flex items-center gap-1.5 text-xs text-muted ${auto ? "cursor-pointer" : "opacity-50"}`} title="Part of Auto. On: two songs too far apart in tempo to morph are mixed with a transition sound from the FX library. The DJ picks a spinback, riser or echo wash; the Audio Engineer times it to the bar, matches its level and works the EQ.">
+        <label className={`flex items-center gap-1.5 text-xs text-muted ${auto ? "cursor-pointer" : "opacity-50"}`} title="Part of Auto. On: two songs too far apart in tempo to morph are mixed with a spinback, riser or echo wash from the FX library. Songs tagged pace-slow, pace-middle or pace-energetic: a slow song is echoed, songs close in tempo and key fade, others get a spinback (into an energetic song) or a riser.">
           <input
             type="checkbox"
             role="switch"
@@ -121,7 +121,7 @@ export function SongSyncPanel() {
         </label>
         {status == null && (
           <span className="text-[11px] text-muted">
-            {auto ? (inserts ? "Automatic mixes morph tempo and key; songs too far apart get a sound insert." : "Every automatic mix is a tempo and key morph.") : "Auto is off: ordinary transitions run."}
+            {auto ? (inserts ? "Automatic mixes morph tempo and key; songs too far apart, and some pace-tagged pairs, get a sound insert." : "Every automatic mix is a tempo and key morph.") : "Auto is off: ordinary transitions run."}
           </span>
         )}
       </div>

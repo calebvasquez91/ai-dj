@@ -3,6 +3,9 @@ import {
   applyInsert,
   chooseInsert,
   describeInsert,
+  FADE_MAX_TEMPO_GAP,
+  paceOf,
+  pairInsert,
   ARM_MARGIN_SEC,
   energyBefore,
   engineerInsert,
@@ -111,6 +114,48 @@ describe("which pairs are hard to sync", () => {
     expect(pairTempoGap(analysis({ bpmConfidence: 0.1 }), analysis({ bpm: 90 }))).toBeNull();
     expect(pairTempoGap(analysis(), analysis({ fallback: true }))).toBeNull();
     expect(isHardPair(analysis(), analysis({ bpm: 0 }))).toBe(false);
+  });
+});
+
+describe("pace labels", () => {
+  const side = (pace: string | null, over: Partial<TrackAnalysis> = {}) => ({
+    tags: pace ? ["holiday", `pace-${pace}`] : ["holiday"],
+    analysis: analysis({ camelotKey: "8A", keyConfidence: 0.9, ...over }),
+  });
+  const styleOf = (a: Parameters<typeof pairInsert>[0], b: Parameters<typeof pairInsert>[1]) => pairInsert(a, b)?.only;
+
+  it("reads a pace from the tags, slow first when there are two", () => {
+    expect(paceOf([" Pace-Slow "])).toBe("slow");
+    expect(paceOf(["pace-middle", "pace-energetic"])).toBe("energetic");
+    expect(paceOf(["pace-energetic", "pace-slow"])).toBe("slow");
+    expect(paceOf(["slow jam"])).toBeNull();
+    expect(paceOf(undefined)).toBeNull();
+  });
+  it("echoes a slow song both in and out, however close the pair is", () => {
+    expect(styleOf(side("slow"), side("energetic"))).toBe("wash");
+    expect(styleOf(side("energetic"), side("slow"))).toBe("wash");
+  });
+  it("fades two songs close in tempo and key", () => {
+    expect(pairInsert(side("energetic"), side("energetic"))).toBeNull();
+    expect(pairInsert(side("middle"), side("energetic", { bpm: 120 * (1 + FADE_MAX_TEMPO_GAP - 0.01), camelotKey: "9A" }))).toBeNull();
+    expect(pairInsert(side("middle", { bpm: 70 }), side("middle", { bpm: 140 }))).toBeNull();
+  });
+  it("spins into an energetic song, and rises into any other, when the tempo is not close", () => {
+    expect(styleOf(side("middle"), side("energetic", { bpm: 132 }))).toBe("spinback");
+    expect(styleOf(side("energetic"), side("middle", { bpm: 132 }))).toBe("riser");
+  });
+  it("does not fade keys that clash or are not known", () => {
+    expect(styleOf(side("middle"), side("energetic", { camelotKey: "2B" }))).toBe("spinback");
+    expect(styleOf(side("middle"), side("middle", { camelotKey: null }))).toBe("riser");
+    expect(styleOf(side("middle"), side("middle", { keyConfidence: 0.01 }))).toBe("riser");
+  });
+  it("plays no sound without a sure tempo on both songs", () => {
+    expect(pairInsert(side("slow", { bpmConfidence: 0.1 }), side("energetic"))).toBeNull();
+    expect(pairInsert(side("middle"), side("energetic", { fallback: true }))).toBeNull();
+  });
+  it("leaves a pair with an unlabelled song to the tempo-gap rule, the DJ picking the style", () => {
+    expect(pairInsert(side("slow"), side(null))).toBeNull();
+    expect(pairInsert(side(null), side("energetic", { bpm: 150 }))).toEqual({ only: null, lead: null, why: null });
   });
 });
 
@@ -250,6 +295,11 @@ describe("chooseInsert: the DJ", () => {
   });
   it("leaves out the long run-up of a riser when asked to mix now", () => {
     expect(chooseInsert({ ...base, quick: true })?.style).toBe("spinback");
+  });
+  it("keeps to the style the pair calls for, even a riser asked for now or one played last time", () => {
+    expect(chooseInsert({ ...base, only: "wash" })?.style).toBe("wash");
+    expect(chooseInsert({ ...base, only: "riser", quick: true, memory: { style: "riser", soundId: { riser: "r" } } })).toMatchObject({ style: "riser", sound: { id: "r" } });
+    expect(chooseInsert({ ...base, only: "spinback", sounds: { spinback: [], riser: [{ id: "r" }], wash: [] } })).toBeNull();
   });
   it("rotates through the sounds of a style", () => {
     const two = { ...one, riser: [{ id: "r" }, { id: "r2" }] };
@@ -460,6 +510,10 @@ describe("describeInsert", () => {
   it("names the style and the moment", () => {
     expect(say({ sec: 151 }).short).toBe("Riser mix at 2:31");
     expect(say({}).full).toMatch(/104 to 128 BPM .* "Upsweep".*phrase line/);
+  });
+  it("opens with the pair's reason in place of the tempo line", () => {
+    const full = describeInsert({ plan: engineerInsert(input("wash")), soundName: "Sweep", why: "slow songs are echoed in and out", lead: "A slow song is in this mix.", bpmFrom: 100, bpmTo: 101 }).full;
+    expect(full).toMatch(/^A slow song is in this mix\. DJ: echo wash/);
   });
   it("says so when the bar lines are unsure or a voice is on the cut", () => {
     expect(say({ onPhrase: false, barSure: false, voiceClear: false }).full).toMatch(/uncertain\).*\(a voice is on it\)/);

@@ -127,7 +127,7 @@ import {
   engineerInsert,
   INSERT_STYLES,
   insertSoundsByStyle,
-  isHardPair,
+  pairInsert,
   entryFor,
   insertsAllowed,
   levelProfile,
@@ -462,6 +462,8 @@ const TICK_INTERVAL_MS = 100;
 const INSERT_MIN_LEAD_SEC = 12;
 const INSERT_PREP_AHEAD_SEC = 45;
 const INSERT_MANUAL_LEAD_SEC = 6;
+/** A riser asked for by hand starts up to 8 s ahead of its cut, so it needs a later line. */
+const INSERT_MANUAL_RISER_LEAD_SEC = 13;
 const INSERT_LAST_CHANCE_SEC = 8;
 const INSERT_TICK_MS = 40;
 /** Ticks further apart than this (a background tab) are too coarse to trim the next song's speed by. */
@@ -3429,6 +3431,23 @@ export function DualDeckStage() {
       store.next();
     }
 
+    /** SYNC pressed on a pair of labelled songs that calls for a sound: lines it up on the next good line. False when SYNC should morph as usual. */
+    function syncWithSound(): boolean {
+      if (songSyncRef.current || songSyncStartingRef.current) return false;
+      const state = useStore.getState();
+      const track = state.currentTrack;
+      const nextTrack = state.queue[0];
+      const el = deckEl(activeDeckRef.current);
+      if (!el || !state.isPlaying || track?.source !== "local" || nextTrack?.source !== "local") return false;
+      const only = pairInsertFor(track, nextTrack)?.only;
+      const sounds = insertSoundsNow(state);
+      if (!only || !sounds || sounds[only].length === 0) return false;
+      insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, () => manualSongSync(null));
+      state.setInsertMixPending(true);
+      // true too when it gave up at once: its fallback has then already run the morph
+      return tryInsert(track, nextTrack, el.currentTime, el.duration) || insertRef.current?.status === "off";
+    }
+
     /** SYNC pressed, or Mix Now while Song Sync Mode is on: morph into the next track now. With nothing to morph (no trusted tempo, too far apart, no room) a Mix Now carries on with the ordinary transition; a SYNC press says why it couldn't. */
     function manualSongSync(ordinary: (() => void) | null) {
       if (songSyncRef.current || songSyncStartingRef.current) return;
@@ -4508,6 +4527,11 @@ export function DualDeckStage() {
       return INSERT_STYLES.some((style) => sounds[style].length > 0) ? sounds : null;
     }
 
+    /** The sound this pair is to be mixed with (lib/insertTransition.ts pairInsert), or null for none. */
+    function pairInsertFor(track: Track, nextTrack: Track) {
+      return pairInsert({ tags: track.tags, analysis: getAnalysis(track.id) }, { tags: nextTrack.tags, analysis: getAnalysis(nextTrack.id) });
+    }
+
     /** This pair gets no insert: the ordinary transition takes it (at once, when Mix Now asked). */
     function giveUpInsert(job: InsertJob): false {
       job.status = "off";
@@ -4566,7 +4590,8 @@ export function DualDeckStage() {
         const state = useStore.getState();
         const sounds = insertSoundsNow(state);
         const cut = job.cut;
-        if (!ctx || !sounds || !cut) {
+        const pairing = pairInsertFor(track, nextTrack);
+        if (!ctx || !sounds || !cut || !pairing) {
           giveUpInsert(job);
           return;
         }
@@ -4582,6 +4607,7 @@ export function DualDeckStage() {
           energyAtCut: energyBefore(from, track.durationSec, cut.sec),
           memory: insertMemoryRef.current,
           quick: job.manual,
+          only: pairing.only,
         });
         if (!choice) {
           giveUpInsert(job);
@@ -4607,7 +4633,7 @@ export function DualDeckStage() {
           levelIn: level(toLevels, landing, landing + 12),
           levelInBuild: level(toLevels, entry.washSec, landing),
         });
-        const text = describeInsert({ plan, soundName: choice.sound.name, why: choice.why, bpmFrom: from.bpm, bpmTo: to.bpm });
+        const text = describeInsert({ plan, soundName: choice.sound.name, why: pairing.why ?? choice.why, lead: pairing.lead, bpmFrom: from.bpm, bpmTo: to.bpm });
         job.ready = { plan, buffer, soundId: choice.sound.id, style: choice.style, ...text };
         job.status = "ready";
         useStore.getState().setInsertNote(text.full);
@@ -4619,7 +4645,7 @@ export function DualDeckStage() {
 
     /**
      * Runs on the 500 ms tick. True while a sound insert owns the playing song's exit (lining up, waiting for its line, or starting), so the ordinary
-     * triggers stay out of the way; false for a pair that is close enough to morph, or one it can't serve.
+     * triggers stay out of the way; false for a pair that is to morph and fade, or one it can't serve.
      */
     function tryInsert(track: LocalTrack, nextTrack: LocalTrack, currentTime: number, duration: number): boolean {
       const state = useStore.getState();
@@ -4628,7 +4654,10 @@ export function DualDeckStage() {
       // with Auto-DJ off only a Mix Now lines one up, and that job has just been dropped with its pair
       if (!insertRef.current && !state.autoDjEnabled) return false;
       const from = getAnalysis(track.id);
-      if (!insertSoundsNow(state) || !isHardPair(from, getAnalysis(nextTrack.id))) {
+      const sounds = insertSoundsNow(state);
+      const pairing = pairInsertFor(track, nextTrack);
+      // a pair that calls for a style the library has no sound of is mixed the ordinary way
+      if (!sounds || !pairing || (pairing.only && sounds[pairing.only].length === 0)) {
         // a Mix Now that was lining up still mixes, the ordinary way
         if (insertRef.current?.manual && insertRef.current.status !== "off") giveUpInsert(insertRef.current);
         if (insertRef.current) dropInsert();
@@ -4646,14 +4675,14 @@ export function DualDeckStage() {
         const cut = pickCut({
           analysis: from,
           durationSec: duration,
-          notBeforeSec: currentTime + (job.manual ? INSERT_MANUAL_LEAD_SEC : INSERT_MIN_LEAD_SEC),
+          notBeforeSec: currentTime + (!job.manual ? INSERT_MIN_LEAD_SEC : pairing.only === "riser" ? INSERT_MANUAL_RISER_LEAD_SEC : INSERT_MANUAL_LEAD_SEC),
           voice: state.trackVoiceMaps[track.id],
           soonest: job.manual || job.missed,
         });
         if (!cut) return giveUpInsert(job);
         job.cut = cut;
         job.status = "waiting";
-        state.setInsertNote(`Too far apart to morph: the DJ and Audio Engineer are lining up a sound mix into "${nextTrack.title}".`);
+        state.setInsertNote(`${pairing.lead ?? "Too far apart to morph."} The DJ and Audio Engineer are lining up a sound mix into "${nextTrack.title}".`);
       }
       const cut = job.cut;
       if (!cut) return giveUpInsert(job);
@@ -5336,11 +5365,13 @@ export function DualDeckStage() {
         releaseManualLoop();
       }
 
-      // The SYNC button: morph into the next track now (works with Auto off, too).
+      // The SYNC button: morph into the next track now (works with Auto off, too). Labelled songs that aren't close enough to fade get their sound
+      // instead; a second press while it lines up morphs anyway.
       if (SONG_SYNC_ENABLED && state.songSyncRequestId !== prevState.songSyncRequestId) {
         if (!transitionRef.current && !mashupRef.current) {
+          const secondPress = insertRef.current?.manual && insertRef.current.status !== "off";
           if (insertRef.current) dropInsert();
-          manualSongSync(null);
+          if (secondPress || !syncWithSound()) manualSongSync(null);
         }
       }
 
@@ -5387,7 +5418,7 @@ export function DualDeckStage() {
         return;
       }
       // (while paused there is no line to wait for: the ordinary mix starts at once)
-      if (activeEl && latestState.isPlaying && insertSoundsNow(latestState) && isHardPair(getAnalysis(track.id), getAnalysis(nextTrack.id))) {
+      if (activeEl && latestState.isPlaying && insertSoundsNow(latestState) && pairInsertFor(track, nextTrack)) {
         insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, mixWithoutInsert);
         latestState.setInsertMixPending(true);
         if (tryInsert(track, nextTrack, activeEl.currentTime, activeEl.duration)) return;
