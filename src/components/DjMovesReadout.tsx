@@ -44,7 +44,8 @@ export function DjMovesReadout() {
               ) : (
                 text
               )}
-              {readout[r.kind] && <span className="text-muted break-words">{readout[r.kind]}</span>}
+              {/* a switched-off move shows no old plan; stutter keeps its line because "Stutter now" works while it is off */}
+              {(on || r.kind === "stutter") && readout[r.kind] && <span className="text-muted break-words">{readout[r.kind]}</span>}
             </li>
           );
         })}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEqMove, EQ_HIGH_LIFT_DB, EQ_MAX_CUT_BARS, EQ_LOW_CUT_DB, EQ_MIN_GAP_BARS, planEqMove, rampBeatsFor, runDjEqTick, type EqContext, type ParamLike, EQ_RELEASE_SEC, releaseLowCut } from "./djEq";
+import { applyEqMove, EQ_HIGH_LIFT_DB, EQ_MAX_CUT_BARS, EQ_LOW_CUT_DB, EQ_MIN_GAP_BARS, planEqMove, rampBeatsFor, runDjEqTick, type EqContext, type ParamLike, EQ_RELEASE_SEC, releaseLowCut, djHoldsBass } from "./djEq";
 import { barsToSec, isOnBeat } from "./djMoves";
 import type { TrackAnalysis } from "./audio-analysis";
 
@@ -227,5 +227,14 @@ describe("releaseLowCut", () => {
     };
     releaseLowCut(param, 10);
     expect(calls).toEqual([["cancel", 10], ["set", -24, 10], ["ramp", 0, 10 + EQ_RELEASE_SEC]]);
+  });
+});
+
+describe("djHoldsBass", () => {
+  it("holds from the cut until the scheduled return has finished", () => {
+    expect(djHoldsBass({ cutAtSec: 30, returnEndsAtCtx: null }, 5)).toBe(true);
+    expect(djHoldsBass({ cutAtSec: null, returnEndsAtCtx: 12 }, 11.9)).toBe(true);
+    expect(djHoldsBass({ cutAtSec: null, returnEndsAtCtx: 12 }, 12)).toBe(false);
+    expect(djHoldsBass({ cutAtSec: null, returnEndsAtCtx: null }, 0)).toBe(false);
   });
 });

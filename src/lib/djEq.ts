@@ -241,6 +241,14 @@ export function releaseLowCut(lowShelfGain: ParamLike, nowCtxTime: number): void
   lowShelfGain.linearRampToValueAtTime(0, nowCtxTime + EQ_RELEASE_SEC);
 }
 
+/**
+ * Whether the DJ still has the bass in its hands: a cut whose return is not planned yet (`cutAtSec`), or one whose return is on the audio clock but has not
+ * finished (`returnEndsAtCtx`). The planner forgets the cut as soon as it schedules the return, so the first alone is not enough.
+ */
+export function djHoldsBass(state: { cutAtSec: number | null; returnEndsAtCtx: number | null }, nowCtxTime: number): boolean {
+  return state.cutAtSec != null || (state.returnEndsAtCtx != null && nowCtxTime < state.returnEndsAtCtx);
+}
+
 export interface EqTickInput extends EqContext {
   target: EqTarget;
   /** The audio clock now, and the song position (seconds) that the audio clock reading belongs to, with the playback rate, so a song position maps to a clock time. */

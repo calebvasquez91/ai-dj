@@ -53,7 +53,7 @@ import { DJ_EQ_ENABLED, GENRE_TRANSITIONS_ENABLED, SCRATCH_ENABLED, STUTTER_ENAB
 import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
 import { ALIGNED_MAX_HOLD_MS, incomingIsLoading, incomingIsReady, MAX_INCOMING_HOLD_MS, NATURAL_END_HOLD_LEAD_SEC, needsEntrySeek, shouldHoldForIncoming, shouldPreloadNext, type IncomingState } from "@/lib/nextTrackPreload";
 import { playbackUrl } from "@/lib/instrumentalMode";
-import { runDjEqTick, releaseLowCut } from "@/lib/djEq";
+import { djHoldsBass, releaseLowCut, runDjEqTick } from "@/lib/djEq";
 import { applySongMove, planSongMove, SONG_MOVE_LABELS } from "@/lib/djSongMoves";
 import { useDjActivity } from "@/lib/djActivityStore";
 import { bandTarget, EQ_BANDS, handoffActive, type EqBand } from "@/lib/eqBoard";
@@ -1100,18 +1100,19 @@ export function DualDeckStage() {
   const djMoveRefs = { audioCtxRef, masterGainRef, deckNodesRef, activeDeckRef, deckEl };
 
   // DJ EQ (lib/djEq.ts): a low cut into a build, the bass back on the drop (always undone), a high lift in a peak. At most one move per eight bars.
-  const eqState = useRef<{ lastMoveAtSec: number | null; cutAtSec: number | null }>({ lastMoveAtSec: null, cutAtSec: null });
+  const eqState = useRef<{ lastMoveAtSec: number | null; cutAtSec: number | null; returnEndsAtCtx: number | null }>({ lastMoveAtSec: null, cutAtSec: null, returnEndsAtCtx: null });
   useDjMoveLoop<DeckNodes>({
     enabled: DJ_EQ_ENABLED,
     intervalMs: 250,
     ...djMoveRefs,
     onTick: ({ analysis, ctx, nodes, other, el, durationSec, newSong, moves }) => {
-      if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null };
+      if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null, returnEndsAtCtx: null };
       if (!moves.settings.djEq) {
-        // switched off while the DJ's own low cut is on: bring the bass back now, or it would stay cut for the rest of the song
-        if (eqState.current.cutAtSec != null) {
+        // switched off while the DJ's own low cut is on: bring the bass back now, not at the drop (and not never, when the return is not planned yet)
+        if (djHoldsBass(eqState.current, ctx.currentTime)) {
           releaseLowCut(nodes.lowShelf.gain, ctx.currentTime);
           eqState.current.cutAtSec = null;
+          eqState.current.returnEndsAtCtx = null;
         }
         return;
       }
@@ -1133,7 +1134,8 @@ export function DualDeckStage() {
       if (!move) return;
       // a low cut stays on the books until the bass is brought back
       const cutAtSec = move.kind === "low-cut-into-build" ? move.startSec : move.kind === "bass-return-on-drop" ? null : eqState.current.cutAtSec;
-      eqState.current = { lastMoveAtSec: move.startSec, cutAtSec };
+      const returnEndsAtCtx = move.kind === "bass-return-on-drop" ? ctx.currentTime + (move.startSec - el.currentTime) / Math.max(0.1, el.playbackRate || 1) + move.rampSec : eqState.current.returnEndsAtCtx;
+      eqState.current = { lastMoveAtSec: move.startSec, cutAtSec, returnEndsAtCtx };
       // the hand-off is over (the tick above would have returned): whatever the listener left on the board is no longer what the deck is doing
       useEqBoard.getState().releaseBands([...(move.lowDb !== undefined ? (["low"] as const) : []), ...(move.highDb !== undefined ? (["high"] as const) : [])]);
       moves.setReadout("eq", `${move.kind.replace(/-/g, " ")} (${move.reason})`);
@@ -1196,7 +1198,10 @@ export function DualDeckStage() {
         param.cancelScheduledValues(now);
         param.setValueAtTime(param.value, now);
         param.linearRampToValueAtTime(target, now + 0.03);
-        if (band === "low") eqState.current.cutAtSec = null;
+        if (band === "low") {
+          eqState.current.cutAtSec = null;
+          eqState.current.returnEndsAtCtx = null;
+        }
       }
     });
   }, [audioCtxRef, deckNodesRef, activeDeckRef]);
@@ -1216,6 +1221,7 @@ export function DualDeckStage() {
         }
       }
       eqState.current.cutAtSec = null;
+      eqState.current.returnEndsAtCtx = null;
     }
     board.resetForNewSong();
   }, [currentTrack?.id, audioCtxRef, deckNodesRef]);
