@@ -4,6 +4,7 @@
 //  - the Audio Engineer chooses where to cut and where to come in, sets the timing against the beat, matches the levels and works the EQ.
 // Pure: DualDeckStage.tsx owns the audio and runs the plan on the audio clock.
 import type { TrackAnalysis } from "@/lib/audio-analysis";
+import { camelotCompatibility, trustedCamelot } from "@/lib/camelot";
 import type { ParamLike } from "@/lib/djEq";
 import { beatLengthSec, nextBoundary } from "@/lib/djMoves";
 import { detectAbruptEnding, ECHO_FEEDBACK, entryPoint } from "@/lib/echoOut";
@@ -81,6 +82,56 @@ export function pairTempoGap(a: TempoFields, b: TempoFields): number | null {
 export function isHardPair(a: TempoFields, b: TempoFields): boolean {
   const gap = pairTempoGap(a, b);
   return gap != null && gap > HARD_PAIR_RATE_DELTA;
+}
+
+// ---- Pace: songs a person has labelled slow, middle or energetic with a tag are mixed by that label instead of by tempo gap alone ----
+
+export type Pace = "slow" | "middle" | "energetic";
+export const PACE_TAGS: Record<Pace, string> = { slow: "pace-slow", middle: "pace-middle", energetic: "pace-energetic" };
+
+/** Two labelled songs fade into each other only when their tempos are at least this close (after allowing half and double time) and their keys fit. */
+export const FADE_MAX_TEMPO_GAP = 0.06;
+
+export function paceOf(tags: readonly string[] | null | undefined): Pace | null {
+  const have = (tags ?? []).map((t) => t.trim().toLowerCase());
+  // slow wins over a leftover second label, then energetic
+  return (["slow", "energetic", "middle"] as const).find((pace) => have.includes(PACE_TAGS[pace])) ?? null;
+}
+
+type MixSide = { tags?: readonly string[] | null; analysis: TempoFields & Pick<TrackAnalysis, "camelotKey" | "keyConfidence"> };
+
+/** The sound a pair is to be mixed with. All null: two unlabelled songs too far apart to morph, where the DJ picks. */
+export interface PairInsert {
+  only: InsertStyle | null;
+  lead: string | null;
+  why: string | null;
+}
+
+const NOT_CLOSE = "Tempo and key aren't close enough to fade.";
+
+/**
+ * Whether this pair is mixed with a sound, and which. Null: no sound, so the ordinary path (the Song Sync morph and fade) has it.
+ * With both songs labelled: a slow song on either side is echoed; otherwise close tempo and compatible keys fade; otherwise an energetic next song
+ * gets a spinback into it and any other a riser. Unlabelled songs get a sound only when too far apart to morph.
+ */
+export function pairInsert(from: MixSide, to: MixSide): PairInsert | null {
+  const gap = pairTempoGap(from.analysis, to.analysis);
+  if (gap == null) return null; // no sure tempo: no bar line to cut on
+  const a = paceOf(from.tags);
+  const b = paceOf(to.tags);
+  if (!a || !b) return isHardPair(from.analysis, to.analysis) ? { only: null, lead: null, why: null } : null;
+  if (a === "slow" || b === "slow") return { only: "wash", lead: "A slow song is in this mix.", why: "slow songs are echoed in and out" };
+  const keyA = trustedCamelot(from.analysis.camelotKey, from.analysis.keyConfidence);
+  const keyB = trustedCamelot(to.analysis.camelotKey, to.analysis.keyConfidence);
+  if (gap <= FADE_MAX_TEMPO_GAP && camelotCompatibility(keyA, keyB) > 0) return null;
+  return b === "energetic"
+    ? { only: "spinback", lead: NOT_CLOSE, why: "the next song is energetic" }
+    : { only: "riser", lead: NOT_CLOSE, why: "it builds into the next song" };
+}
+
+/** Whether there is a sound to play for it: one of the style it calls for, or of any style when the DJ picks. */
+export function hasSoundFor(pairing: PairInsert, sounds: Record<InsertStyle, readonly unknown[]>): boolean {
+  return pairing.only ? sounds[pairing.only].length > 0 : INSERT_STYLES.some((style) => sounds[style].length > 0);
 }
 
 /** What the listener has set for the coming mix, as far as it bears on inserts. */
@@ -292,14 +343,16 @@ export function chooseInsert<T extends Pick<FxSound, "id">>(args: {
   entry: EntryPoints;
   energyAtCut: number;
   memory?: InsertMemory;
-  /** Mix Now: a riser's long run-up is left out. */
+  /** Mix Now: a riser's long run-up is left out (unless the pair calls for one). */
   quick?: boolean;
+  /** The style this pair calls for (see pairInsert): only its sounds are considered. */
+  only?: InsertStyle | null;
   rand?: () => number;
 }): { style: InsertStyle; sound: T; why: string } | null {
-  const { sounds, bpmFrom, bpmTo, cut, entry, energyAtCut } = args;
+  const { sounds, bpmFrom, bpmTo, cut, entry, energyAtCut, only } = args;
   const memory = args.memory ?? NO_INSERT_MEMORY;
   const rand = args.rand ?? Math.random;
-  const available = INSERT_STYLES.filter((s) => sounds[s].length > 0 && !(args.quick && s === "riser"));
+  const available = INSERT_STYLES.filter((s) => sounds[s].length > 0 && (only ? s === only : !(args.quick && s === "riser")));
   if (available.length === 0) return null;
   const drop = entry.dropSec != null;
   const faster = bpmTo > bpmFrom * 1.05;
@@ -542,13 +595,14 @@ export function applyInsert(targets: InsertTargets, plan: InsertPlan, cutCtx: nu
 const clockText = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 
 /** What the DJ and the Engineer say about a planned mix. */
-export function describeInsert(args: { plan: InsertPlan; soundName: string; why: string; bpmFrom: number; bpmTo: number }): { short: string; full: string } {
+export function describeInsert(args: { plan: InsertPlan; soundName: string; why: string; bpmFrom: number; bpmTo: number; lead?: string | null }): { short: string; full: string } {
   const { plan, soundName, why, bpmFrom, bpmTo } = args;
+  const lead = args.lead ?? `${Math.round(bpmFrom)} to ${Math.round(bpmTo)} BPM is too far to morph.`;
   const name = INSERT_STYLE_NAMES[plan.style];
   const line = plan.cut.onPhrase ? "phrase line" : plan.cut.barSure ? "bar line" : "beat grid (bar lines uncertain)";
   const entry = plan.style === "wash" ? "brings the next song up under the echo" : "drops the next song in";
   return {
     short: `${name} mix at ${clockText(plan.cut.sec)}`,
-    full: `${Math.round(bpmFrom)} to ${Math.round(bpmTo)} BPM is too far to morph. DJ: ${name.toLowerCase()} with "${soundName}", ${why}. Engineer: cuts on the ${line} at ${clockText(plan.cut.sec)}${plan.cut.voiceClear ? "" : " (a voice is on it)"} and ${entry}.`,
+    full: `${lead} DJ: ${name.toLowerCase()} with "${soundName}", ${why}. Engineer: cuts on the ${line} at ${clockText(plan.cut.sec)}${plan.cut.voiceClear ? "" : " (a voice is on it)"} and ${entry}.`,
   };
 }
