@@ -127,6 +127,7 @@ import {
   engineerInsert,
   INSERT_STYLES,
   insertSoundsByStyle,
+  hasSoundFor,
   pairInsert,
   entryFor,
   insertsAllowed,
@@ -3439,9 +3440,7 @@ export function DualDeckStage() {
       const nextTrack = state.queue[0];
       const el = deckEl(activeDeckRef.current);
       if (!el || !state.isPlaying || track?.source !== "local" || nextTrack?.source !== "local") return false;
-      const only = pairInsertFor(track, nextTrack)?.only;
-      const sounds = insertSoundsNow(state);
-      if (!only || !sounds || sounds[only].length === 0) return false;
+      if (!playableInsert(state, track, nextTrack)?.only) return false;
       insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, () => manualSongSync(null));
       state.setInsertMixPending(true);
       // true too when it gave up at once: its fallback has then already run the morph
@@ -4532,6 +4531,13 @@ export function DualDeckStage() {
       return pairInsert({ tags: track.tags, analysis: getAnalysis(track.id) }, { tags: nextTrack.tags, analysis: getAnalysis(nextTrack.id) });
     }
 
+    /** The same, but null too when inserts are switched off or there is no sound of the kind it calls for: the one test for "this pair gets a sound now". */
+    function playableInsert(state: ReturnType<typeof useStore.getState>, track: Track, nextTrack: Track) {
+      const sounds = insertSoundsNow(state);
+      const pairing = sounds ? pairInsertFor(track, nextTrack) : null;
+      return sounds && pairing && hasSoundFor(pairing, sounds) ? pairing : null;
+    }
+
     /** This pair gets no insert: the ordinary transition takes it (at once, when Mix Now asked). */
     function giveUpInsert(job: InsertJob): false {
       job.status = "off";
@@ -4654,10 +4660,8 @@ export function DualDeckStage() {
       // with Auto-DJ off only a Mix Now lines one up, and that job has just been dropped with its pair
       if (!insertRef.current && !state.autoDjEnabled) return false;
       const from = getAnalysis(track.id);
-      const sounds = insertSoundsNow(state);
-      const pairing = pairInsertFor(track, nextTrack);
-      // a pair that calls for a style the library has no sound of is mixed the ordinary way
-      if (!sounds || !pairing || (pairing.only && sounds[pairing.only].length === 0)) {
+      const pairing = playableInsert(state, track, nextTrack);
+      if (!pairing) {
         // a Mix Now that was lining up still mixes, the ordinary way
         if (insertRef.current?.manual && insertRef.current.status !== "off") giveUpInsert(insertRef.current);
         if (insertRef.current) dropInsert();
@@ -4699,6 +4703,12 @@ export function DualDeckStage() {
         // Mix Now asked for a mix soon: if its line arrives before the sound is ready, the ordinary mix runs instead
         const tooLate = job.manual ? left < ARM_MARGIN_SEC : duration - currentTime < INSERT_LAST_CHANCE_SEC;
         return tooLate ? giveUpInsert(job) : true;
+      }
+      // the pair now calls for another style (a song's pace was changed): line it up again
+      if (pairing.only && ready.style !== pairing.only) {
+        job.status = "idle";
+        job.ready = null;
+        return true;
       }
       if (left > ready.plan.armSec) return true;
       // Too late for this line (a throttled tab, or the next song still loading): take another, or for Mix Now mix the ordinary way.
@@ -5365,8 +5375,8 @@ export function DualDeckStage() {
         releaseManualLoop();
       }
 
-      // The SYNC button: morph into the next track now (works with Auto off, too). Labelled songs that aren't close enough to fade get their sound
-      // instead; a second press while it lines up morphs anyway.
+      // The SYNC button: morph into the next track now (works with Auto off, too). With Auto and Sound inserts on, labelled songs that aren't close
+      // enough to fade get their sound instead; a second press while it lines up morphs anyway.
       if (SONG_SYNC_ENABLED && state.songSyncRequestId !== prevState.songSyncRequestId) {
         if (!transitionRef.current && !mashupRef.current) {
           const secondPress = insertRef.current?.manual && insertRef.current.status !== "off";
@@ -5418,7 +5428,7 @@ export function DualDeckStage() {
         return;
       }
       // (while paused there is no line to wait for: the ordinary mix starts at once)
-      if (activeEl && latestState.isPlaying && insertSoundsNow(latestState) && pairInsertFor(track, nextTrack)) {
+      if (activeEl && latestState.isPlaying && playableInsert(latestState, track, nextTrack)) {
         insertRef.current = newInsertJob(`${track.id}>${nextTrack.id}`, true, mixWithoutInsert);
         latestState.setInsertMixPending(true);
         if (tryInsert(track, nextTrack, activeEl.currentTime, activeEl.duration)) return;

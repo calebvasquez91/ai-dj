@@ -119,7 +119,7 @@ export function pairInsert(from: MixSide, to: MixSide): PairInsert | null {
   if (gap == null) return null; // no sure tempo: no bar line to cut on
   const a = paceOf(from.tags);
   const b = paceOf(to.tags);
-  if (!a || !b) return gap > HARD_PAIR_RATE_DELTA ? { only: null, lead: null, why: null } : null;
+  if (!a || !b) return isHardPair(from.analysis, to.analysis) ? { only: null, lead: null, why: null } : null;
   if (a === "slow" || b === "slow") return { only: "wash", lead: "A slow song is in this mix.", why: "slow songs are echoed in and out" };
   const keyA = trustedCamelot(from.analysis.camelotKey, from.analysis.keyConfidence);
   const keyB = trustedCamelot(to.analysis.camelotKey, to.analysis.keyConfidence);
@@ -127,6 +127,11 @@ export function pairInsert(from: MixSide, to: MixSide): PairInsert | null {
   return b === "energetic"
     ? { only: "spinback", lead: NOT_CLOSE, why: "the next song is energetic" }
     : { only: "riser", lead: NOT_CLOSE, why: "it builds into the next song" };
+}
+
+/** Whether there is a sound to play for it: one of the style it calls for, or of any style when the DJ picks. */
+export function hasSoundFor(pairing: PairInsert, sounds: Record<InsertStyle, readonly unknown[]>): boolean {
+  return pairing.only ? sounds[pairing.only].length > 0 : INSERT_STYLES.some((style) => sounds[style].length > 0);
 }
 
 /** What the listener has set for the coming mix, as far as it bears on inserts. */

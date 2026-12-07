@@ -4,6 +4,7 @@ import {
   chooseInsert,
   describeInsert,
   FADE_MAX_TEMPO_GAP,
+  hasSoundFor,
   paceOf,
   pairInsert,
   ARM_MARGIN_SEC,
@@ -152,6 +153,13 @@ describe("pace labels", () => {
   it("plays no sound without a sure tempo on both songs", () => {
     expect(pairInsert(side("slow", { bpmConfidence: 0.1 }), side("energetic"))).toBeNull();
     expect(pairInsert(side("middle"), side("energetic", { fallback: true }))).toBeNull();
+  });
+  it("needs a sound of the called-for style, or of any style when the DJ picks", () => {
+    const noWash = { spinback: [1], riser: [], wash: [] };
+    expect(hasSoundFor({ only: "wash", lead: null, why: null }, noWash)).toBe(false);
+    expect(hasSoundFor({ only: "spinback", lead: null, why: null }, noWash)).toBe(true);
+    expect(hasSoundFor({ only: null, lead: null, why: null }, noWash)).toBe(true);
+    expect(hasSoundFor({ only: null, lead: null, why: null }, { spinback: [], riser: [], wash: [] })).toBe(false);
   });
   it("leaves a pair with an unlabelled song to the tempo-gap rule, the DJ picking the style", () => {
     expect(pairInsert(side("slow"), side(null))).toBeNull();

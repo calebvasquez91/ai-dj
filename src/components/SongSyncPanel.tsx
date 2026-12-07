@@ -90,7 +90,7 @@ export function SongSyncPanel() {
           title={
             busy
               ? "Morphing the playing track onto the next one's tempo and key"
-              : "Morph the playing track onto the next one's tempo and key, then crossfade"
+              : "Morph the playing track onto the next one's tempo and key, then crossfade. With Auto and Sound inserts on, pace-tagged songs that aren't close enough get their transition sound instead"
           }
           className={`rounded-full px-4 py-1.5 text-xs font-bold tracking-wide shadow-elevate-sm transition-colors disabled:cursor-not-allowed ${buttonClass}`}
         >
