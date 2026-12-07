@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEqMove, EQ_HIGH_LIFT_DB, EQ_MAX_CUT_BARS, EQ_LOW_CUT_DB, EQ_MIN_GAP_BARS, planEqMove, rampBeatsFor, runDjEqTick, type EqContext, type ParamLike } from "./djEq";
+import { applyEqMove, EQ_HIGH_LIFT_DB, EQ_MAX_CUT_BARS, EQ_LOW_CUT_DB, EQ_MIN_GAP_BARS, planEqMove, rampBeatsFor, runDjEqTick, type EqContext, type ParamLike, EQ_RELEASE_SEC, releaseLowCut } from "./djEq";
 import { barsToSec, isOnBeat } from "./djMoves";
 import type { TrackAnalysis } from "./audio-analysis";
 
@@ -213,5 +213,19 @@ describe("a low cut is always undone", () => {
   it("plans nothing else while a cut is waiting to be undone", () => {
     const peak = analysis({ buildDropPairs: [{ buildAtSec: 130, dropAtSec: 200 }] });
     expect(planEqMove(ctx({ analysis: peak, currentTimeSec: 150, lastMoveAtSec: cutAt, cutAtSec: cutAt }))).toBeNull();
+  });
+});
+
+describe("releaseLowCut", () => {
+  it("drops what was scheduled and ramps the bass back to flat from where it is", () => {
+    const calls: unknown[][] = [];
+    const param = {
+      value: -24,
+      cancelScheduledValues: (t: number) => calls.push(["cancel", t]),
+      setValueAtTime: (v: number, t: number) => calls.push(["set", v, t]),
+      linearRampToValueAtTime: (v: number, t: number) => calls.push(["ramp", v, t]),
+    };
+    releaseLowCut(param, 10);
+    expect(calls).toEqual([["cancel", 10], ["set", -24, 10], ["ramp", 0, 10 + EQ_RELEASE_SEC]]);
   });
 });

@@ -53,7 +53,7 @@ import { DJ_EQ_ENABLED, GENRE_TRANSITIONS_ENABLED, SCRATCH_ENABLED, STUTTER_ENAB
 import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
 import { ALIGNED_MAX_HOLD_MS, incomingIsLoading, incomingIsReady, MAX_INCOMING_HOLD_MS, NATURAL_END_HOLD_LEAD_SEC, needsEntrySeek, shouldHoldForIncoming, shouldPreloadNext, type IncomingState } from "@/lib/nextTrackPreload";
 import { playbackUrl } from "@/lib/instrumentalMode";
-import { runDjEqTick } from "@/lib/djEq";
+import { runDjEqTick, releaseLowCut } from "@/lib/djEq";
 import { applySongMove, planSongMove, SONG_MOVE_LABELS } from "@/lib/djSongMoves";
 import { useDjActivity } from "@/lib/djActivityStore";
 import { bandTarget, EQ_BANDS, handoffActive, type EqBand } from "@/lib/eqBoard";
@@ -1107,7 +1107,14 @@ export function DualDeckStage() {
     ...djMoveRefs,
     onTick: ({ analysis, ctx, nodes, other, el, durationSec, newSong, moves }) => {
       if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null };
-      if (!moves.settings.djEq) return;
+      if (!moves.settings.djEq) {
+        // switched off while the DJ's own low cut is on: bring the bass back now, or it would stay cut for the rest of the song
+        if (eqState.current.cutAtSec != null) {
+          releaseLowCut(nodes.lowShelf.gain, ctx.currentTime);
+          eqState.current.cutAtSec = null;
+        }
+        return;
+      }
       // the listener has the EQ for a few bars after touching the EQ board: the DJ keeps its hands off, then goes back to its own moves. The one exception is
       // a low cut the DJ made itself (cutAtSec is set; the listener taking the bass clears it): bringing that bass back is never left undone.
       if (eqState.current.cutAtSec == null && handoffActive(useEqBoard.getState().touchedAtMs, Date.now(), analysis.bpm)) return;

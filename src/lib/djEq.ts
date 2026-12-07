@@ -231,6 +231,16 @@ export function applyEqMove(target: EqTarget, move: EqMove, startCtxTime: number
   if (move.incomingLow && target.incomingLowShelfGain) ramp(target.incomingLowShelfGain, move.incomingLow.to, move.incomingLow.from);
 }
 
+/** How fast the bass comes back when the DJ is switched off in the middle of its own low cut. */
+export const EQ_RELEASE_SEC = 0.1;
+
+/** Puts the low shelf back to flat now, dropping whatever the DJ had scheduled on it: a low cut must not outlive the "DJ EQ moves" switch. */
+export function releaseLowCut(lowShelfGain: ParamLike, nowCtxTime: number): void {
+  lowShelfGain.cancelScheduledValues(nowCtxTime);
+  lowShelfGain.setValueAtTime(lowShelfGain.value, nowCtxTime);
+  lowShelfGain.linearRampToValueAtTime(0, nowCtxTime + EQ_RELEASE_SEC);
+}
+
 export interface EqTickInput extends EqContext {
   target: EqTarget;
   /** The audio clock now, and the song position (seconds) that the audio clock reading belongs to, with the playback rate, so a song position maps to a clock time. */
