@@ -20,9 +20,8 @@ export const SONG_MOVE_LATE_SEC = 1.0;
 export const SWEEP_FROM_HZ = 20;
 export const SWEEP_TO_HZ = 1400;
 export const SWEEP_BARS = 2;
-/** The mid dip: how far the mids go down in the bar before a drop, over a beat, and how fast they come back on the drop (in beats). */
+/** The mid dip: how far the mids go down in the bar before a drop. They go down over a beat and, from the drop, come back over a beat too: the same time each way. */
 export const MID_DIP_DB = -18;
-export const MID_DIP_RELEASE_BEATS = 0.5;
 
 export type SongMoveKind = "filter-sweep-into-drop" | "mid-dip-into-drop";
 
@@ -86,7 +85,7 @@ export function planSongMove(ctx: SongMoveContext): SongMove | null {
     const reason = `${Math.round(bpm)} BPM, drop in ${barsUntil(dropSec, now, bpm)} bars`;
     return sweep
       ? { kind: "filter-sweep-into-drop", startSec, dropSec, pairIndex, fromHz: SWEEP_FROM_HZ, toHz: SWEEP_TO_HZ, reason }
-      : { kind: "mid-dip-into-drop", startSec, dropSec, pairIndex, midDb: MID_DIP_DB, rampSec: beat, releaseSec: beat * MID_DIP_RELEASE_BEATS, reason };
+      : { kind: "mid-dip-into-drop", startSec, dropSec, pairIndex, midDb: MID_DIP_DB, rampSec: beat, releaseSec: beat, reason };
   }
   return null;
 }
@@ -133,6 +132,7 @@ export function applySongMove(target: SongMoveTarget, move: SongMove, startCtxTi
   m.setValueAtTime(m.value, start);
   m.linearRampToValueAtTime(dip, start + ramp);
   m.setValueAtTime(dip, dropCtx);
-  m.linearRampToValueAtTime(0, dropCtx + (move.releaseSec ?? 0.25));
-  return dropCtx + (move.releaseSec ?? 0.25);
+  const release = move.releaseSec ?? ramp;
+  m.linearRampToValueAtTime(0, dropCtx + release);
+  return dropCtx + release;
 }

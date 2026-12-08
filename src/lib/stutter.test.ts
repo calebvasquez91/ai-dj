@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitNoteToDelayLine, manualStutter, noteForIntensity, STUTTER_END_GUARD_SEC, STUTTER_MAX_SLICE_SEC, planStutter, scheduleStutter, STUTTER_BEATS, STUTTER_MIN_GAP_BARS, stutterGapBars, stutterNoteFor, type StutterContext } from "./stutter";
+import { fitNoteToDelayLine, manualStutter, noteForIntensity, STUTTER_END_GUARD_SEC, STUTTER_MAX_SLICE_SEC, planStutter, scheduleStutter, STUTTER_BEATS, STUTTER_MIN_GAP_BARS, STUTTER_START_GUARD_BARS, stutterGapBars, stutterNoteFor, type StutterContext } from "./stutter";
 import { barsToSec, isOnBeat } from "./djMoves";
 import type { ParamLike } from "./djEq";
 import type { TrackAnalysis } from "./audio-analysis";
@@ -25,7 +25,7 @@ function analysis(over: Partial<TrackAnalysis> = {}): TrackAnalysis {
     ...over,
   };
 }
-const ctx = (over: Partial<StutterContext> = {}): StutterContext => ({ analysis: analysis(), durationSec: 240, currentTimeSec: 200, lastMoveAtSec: null, genre: "Hip-Hop", mode: "party", frequency: 1, ...over });
+const ctx = (over: Partial<StutterContext> = {}): StutterContext => ({ analysis: analysis(), durationSec: 240, currentTimeSec: 200, lastMoveAtSec: null, playingSinceSec: 0, genre: "Hip-Hop", mode: "party", frequency: 1, ...over });
 
 describe("planStutter: only at peaks and drops, on the beat grid", () => {
   it("stutters in a peak, starting on a beat, for two beats in all", () => {
@@ -197,6 +197,17 @@ describe("manualStutter (the button on the DJ board)", () => {
   });
   it("does nothing without a usable tempo", () => {
     expect(manualStutter({ analysis: analysis({ fallback: true }), currentTimeSec: 10 })).toBeNull();
+  });
+});
+
+describe("no stutter straight after a song takes over", () => {
+  const guard = barsToSec(STUTTER_START_GUARD_BARS, BPM);
+  it("waits its bars from where the song took over, not from the top of the file", () => {
+    expect(planStutter(ctx({ currentTimeSec: 200.1, playingSinceSec: 200.1 - guard + 1 }))).toBeNull();
+    expect(planStutter(ctx({ currentTimeSec: 200.1, playingSinceSec: 200.1 - guard }))).not.toBeNull();
+  });
+  it("leaves the stutter button alone: a person pressed it", () => {
+    expect(manualStutter({ analysis: analysis(), currentTimeSec: 10.1 })).not.toBeNull();
   });
 });
 

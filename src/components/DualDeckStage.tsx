@@ -1229,9 +1229,9 @@ export function DualDeckStage() {
     board.resetForNewSong();
   }, [currentTrack?.id, audioCtxRef, deckNodesRef]);
 
-  // Stutter (lib/stutter.ts): at an energy peak or a drop, no more than once every 16 bars, never in the last 30 seconds of a song or on a deck that is
+  // Stutter (lib/stutter.ts): at an energy peak or a drop, not in the first 32 bars after a song takes over, no more than once every 16 bars, never in the last 30 seconds of a song or on a deck that is
   // being faded; the deck's own delay line repeats one slice on the beat. The "Stutter now" button does the same on the next beat.
-  const stutterState = useRef<{ lastMoveAtSec: number | null; handledManual: number }>({ lastMoveAtSec: null, handledManual: 0 });
+  const stutterState = useRef<{ lastMoveAtSec: number | null; playingSinceSec: number; handledManual: number }>({ lastMoveAtSec: null, playingSinceSec: 0, handledManual: 0 });
   useDjMoveLoop<DeckNodes>({
     enabled: STUTTER_ENABLED,
     intervalMs: 100,
@@ -1241,6 +1241,8 @@ export function DualDeckStage() {
     },
     onTick: ({ track, analysis, ctx, nodes, el, durationSec, newSong, moves, store }) => {
       if (newSong) stutterState.current.lastMoveAtSec = null;
+      // where this song was when it took over (this loop does not run during a mix); a seek back to before that moves it back too
+      stutterState.current.playingSinceSec = newSong ? el.currentTime : Math.min(stutterState.current.playingSinceSec, el.currentTime);
       const manual = moves.manualStutterRequestId !== stutterState.current.handledManual;
       stutterState.current.handledManual = moves.manualStutterRequestId;
       // a deck that is being faded (a mix in or out has begun) is left alone: the stutter writes this deck's fade level
@@ -1269,6 +1271,7 @@ export function DualDeckStage() {
         durationSec,
         currentTimeSec: el.currentTime,
         lastMoveAtSec: stutterState.current.lastMoveAtSec,
+        playingSinceSec: stutterState.current.playingSinceSec,
         genre,
         mode: store.djMode,
         frequency: moves.settings.stutterFrequency,

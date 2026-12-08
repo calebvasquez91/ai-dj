@@ -2,7 +2,7 @@
 // and ending on the beat after, then the song carries on. It is done on the live signal with the deck's own delay line: the delay time is set to the
 // slice, the signal is sent into it for exactly one slice, the dry signal is muted and the feedback holds the slice going round, then everything
 // is put back, all as parameter automation on the audio clock, so it is locked to the master clock and the beat grid whatever the playhead does.
-// The DJ plays one only at an energy peak or a drop, and no more often than once every 16 bars (the frequency setting stretches that, and a genre
+// The DJ plays one only at an energy peak or a drop, not in the first 32 bars after a song takes over, and no more often than once every 16 bars (the frequency setting stretches that, and a genre
 // that is not hip-hop, rap or electronic stretches it further); how hard it hits follows the occasion. Never random. Pure.
 import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { DjSetMode } from "@/lib/mix-engine";
@@ -20,6 +20,8 @@ export const STUTTER_BPM_RANGE = { min: 70, max: 180 } as const;
 export const STUTTER_BEATS = 2;
 /** No stutter starts in the last stretch of a song: the mix out of it (the transition engine fades this deck) may begin any moment, and a stutter must not be caught by it. */
 export const STUTTER_END_GUARD_SEC = 30;
+/** No automatic stutter until a song has been the playing one for this many bars: it has only just taken over from the last song. */
+export const STUTTER_START_GUARD_BARS = 32;
 /** A deck whose fade level is below this is being mixed (in or out), so it is left alone. */
 export const STUTTER_MIN_DECK_LEVEL = 0.95;
 
@@ -56,6 +58,8 @@ export interface StutterContext {
   durationSec: number;
   currentTimeSec: number;
   lastMoveAtSec: number | null;
+  /** Where in the song it was when it took over as the playing song (the mix into it done), seconds. */
+  playingSinceSec: number;
   genre?: string | null;
   mode?: DjSetMode | null;
   /** 0 (rarely) to 1 (as often as the rules allow). */
@@ -87,6 +91,7 @@ export function planStutter(ctx: StutterContext): StutterMove | null {
   const bpm = analysis.bpm;
   if (analysis.fallback || !(bpm >= STUTTER_BPM_RANGE.min && bpm <= STUTTER_BPM_RANGE.max)) return null;
   if (!gapElapsed(ctx.lastMoveAtSec, now, barsToSec(stutterGapBars(ctx.frequency, ctx.genre), bpm))) return null;
+  if (now - ctx.playingSinceSec < barsToSec(STUTTER_START_GUARD_BARS, bpm)) return null;
   const energy = energyAt(analysis, now, durationSec);
   if (energy == null) return null;
   if (durationSec - now < STUTTER_END_GUARD_SEC) return null;

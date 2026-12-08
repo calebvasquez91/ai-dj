@@ -216,6 +216,40 @@ describe("a low cut is always undone", () => {
   });
 });
 
+describe("the bass comes back as slowly as it left", () => {
+  it("takes the same time to return as to cut, at every tempo", () => {
+    for (const bpm of [100, 128, 160]) {
+      const song = analysis({ bpm, buildDropPairs: [{ buildAtSec: 130, dropAtSec: 140 }] });
+      const cut = planEqMove(ctx({ analysis: song, currentTimeSec: 126 }))!;
+      expect(cut.kind).toBe("low-cut-into-build");
+      const back = planEqMove(ctx({ analysis: song, currentTimeSec: 136, lastMoveAtSec: cut.startSec, cutAtSec: cut.startSec }))!;
+      expect(back.kind).toBe("bass-return-on-drop");
+      expect(back.rampSec).toBeCloseTo(cut.rampSec, 6);
+      expect(planEqMove(ctx({ analysis: song, currentTimeSec: 136, currentLowDb: EQ_LOW_CUT_DB }))!.rampSec).toBeCloseTo(cut.rampSec, 6);
+    }
+  });
+});
+
+describe("a return planned before its cut has happened", () => {
+  const song = analysis({ buildDropPairs: [{ buildAtSec: 130, dropAtSec: 132 }] });
+  const target = () => ({ lowShelfGain: new FakeParam(0), highShelfGain: new FakeParam(0) });
+
+  it("ramps up from the cut level, not from where the knob still is, so the bass never jumps back", () => {
+    const cut = planEqMove(ctx({ analysis: song, currentTimeSec: 126 }))!;
+    const t = target(); // the cut is on the clock but has not begun: the shelf still reads flat
+    const back = planEqMove(ctx({ analysis: song, currentTimeSec: 126.25, lastMoveAtSec: cut.startSec, cutAtSec: cut.startSec }))!;
+    applyEqMove(t, back, 500, 499);
+    expect(t.lowShelfGain.calls).toEqual([["cancel", 500], ["set", EQ_LOW_CUT_DB, 500], ["ramp", 0, 500 + back.rampSec]]);
+  });
+
+  it("reads the knob once the cut is done, so a shelf something else has put back is left where it is", () => {
+    const back = planEqMove(ctx({ analysis: song, currentTimeSec: 140, lastMoveAtSec: 128, cutAtSec: 128 }))!;
+    const t = target();
+    applyEqMove(t, back, 500, 499);
+    expect(t.lowShelfGain.calls[1]).toEqual(["set", 0, 500]);
+  });
+});
+
 describe("releaseLowCut", () => {
   it("drops what was scheduled and ramps the bass back to flat from where it is", () => {
     const calls: unknown[][] = [];

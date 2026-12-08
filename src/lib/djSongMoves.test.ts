@@ -159,7 +159,7 @@ describe("applySongMove", () => {
     expect(mid.calls.find((c) => c.call === "linear" && c.value === MID_DIP_DB)?.at).toBeCloseTo(20.2 + BEAT, 6);
     const back = mid.calls.filter((c) => c.call === "linear" && c.value === 0);
     expect(back).toHaveLength(1);
-    expect(back[0].at).toBeGreaterThan(20.2 + BAR);
+    expect(back[0].at).toBeCloseTo(20.2 + BAR + BEAT, 6); // a beat back from the drop, as it was a beat down
     expect(ends).toBeCloseTo(back[0].at, 6);
   });
 
