@@ -14,6 +14,8 @@ export const EQ_MIN_ENERGY = 0.5;
 export const EQ_LOOKAHEAD_BARS = 4;
 /** Tempos the moves are allowed at. */
 export const EQ_BPM_RANGE = { min: 80, max: 180 } as const;
+/** The most beats the bass takes to leave for a build, and so also to come back: the DJ turns the knob back as slowly as it turned it down, never in a jump. */
+export const EQ_CUT_RAMP_BEATS = 4;
 /** Below this the low end is "cut", above it a boost is "lifted". */
 export const EQ_LOW_CUT_DB = -24;
 export const EQ_HIGH_LIFT_DB = 4;
@@ -28,6 +30,8 @@ export interface EqMove {
   rampSec: number;
   /** Target of the low shelf (dB) at the end of the ramp, for the playing deck; undefined when it does not move. */
   lowDb?: number;
+  /** Where the low shelf's ramp starts from, when that is not where the shelf is at the time the move is scheduled. */
+  fromLowDb?: number;
   /** Target of the high shelf (dB). */
   highDb?: number;
   /** For a lift: how long it is held before the high shelf comes back to flat. */
@@ -84,7 +88,7 @@ function planBassReturn(ctx: EqContext): EqMove | null {
   const horizon = now + barsToSec(EQ_LOOKAHEAD_BARS, bpm);
   const energy = energyAt(analysis, now, durationSec) ?? 0;
   const make = (start: number, tail: string): EqMove => {
-    const rampBeats = rampBeatsFor(bpm, 1);
+    const rampBeats = rampBeatsFor(bpm, EQ_CUT_RAMP_BEATS);
     return { kind: "bass-return-on-drop", startSec: start, rampBeats, rampSec: rampBeats * beat, lowDb: 0, usesBassStem: false, reason: reasonLine(energy, bpm, tail) };
   };
   const drops = analysis.buildDropPairs.map((p) => p.dropAtSec).filter((d) => d >= (ctx.cutAtSec ?? 0));
@@ -142,7 +146,7 @@ export function planEqMove(ctx: EqContext): EqMove | null {
     if (pair.buildAtSec >= now && pair.buildAtSec <= horizon) {
       const start = nextBoundary(analysis, pair.buildAtSec - barsToSec(1, bpm) - 1e-3, "bar");
       if (start != null && start >= now) {
-        const rampBeats = rampBeatsFor(bpm, 4);
+        const rampBeats = rampBeatsFor(bpm, EQ_CUT_RAMP_BEATS);
         candidates.push({
           kind: "low-cut-into-build",
           startSec: start,
@@ -158,7 +162,7 @@ export function planEqMove(ctx: EqContext): EqMove | null {
     if (bassIsCut && pair.dropAtSec >= now && pair.dropAtSec <= horizon) {
       const start = nextBoundary(analysis, pair.dropAtSec - 1e-3, "bar");
       if (start != null) {
-        const rampBeats = rampBeatsFor(bpm, 1);
+        const rampBeats = rampBeatsFor(bpm, EQ_CUT_RAMP_BEATS);
         candidates.push({
           kind: "bass-return-on-drop",
           startSec: start,
@@ -219,7 +223,7 @@ export function applyEqMove(target: EqTarget, move: EqMove, startCtxTime: number
     param.setValueAtTime(from, start);
     param.linearRampToValueAtTime(to, end);
   };
-  if (move.lowDb !== undefined) ramp(target.lowShelfGain, move.lowDb);
+  if (move.lowDb !== undefined) ramp(target.lowShelfGain, move.lowDb, move.fromLowDb);
   if (move.highDb !== undefined) {
     ramp(target.highShelfGain, move.highDb);
     if (move.holdSec !== undefined) {
@@ -255,14 +259,30 @@ export interface EqTickInput extends EqContext {
   ctxNow: number;
   playbackRate: number;
   enabled: boolean;
+  /** When the low cut that `cutAtSec` stands for finishes ramping down, on the audio clock. */
+  cutEndsAtCtx?: number | null;
 }
 
-/** One tick of the player's clock: plan, and if there is a move, schedule it. Returns the move (for the readout) or null. */
-export function runDjEqTick(input: EqTickInput): EqMove | null {
+/** A return starts at least this long after its cut has finished: scheduling it clears everything from its start on, which must not include the end of the cut. */
+export const EQ_AFTER_CUT_SEC = 0.01;
+
+/**
+ * One tick of the player's clock: plan, and if there is a move, schedule it. Returns the move (for the readout) with the audio-clock time its ramp
+ * finishes, or null.
+ *
+ * A bass return is often scheduled while the cut it undoes is still to come or part way down. It then waits for the cut to finish and ramps up from the
+ * cut's level: the shelf's reading at that moment is higher than it will be, and a ramp from it would jump the bass straight back.
+ */
+export function runDjEqTick(input: EqTickInput): (EqMove & { endsAtCtx: number }) | null {
   if (!input.enabled) return null;
-  const move = planEqMove(input);
+  let move = planEqMove(input);
   if (!move) return null;
-  const startCtx = input.ctxNow + (move.startSec - input.currentTimeSec) / Math.max(0.1, input.playbackRate);
+  let startCtx = Math.max(input.ctxNow, input.ctxNow + (move.startSec - input.currentTimeSec) / Math.max(0.1, input.playbackRate));
+  const cutEnds = input.cutAtSec != null ? (input.cutEndsAtCtx ?? null) : null;
+  if (move.kind === "bass-return-on-drop" && cutEnds != null && input.ctxNow < cutEnds + EQ_AFTER_CUT_SEC) {
+    startCtx = Math.max(startCtx, cutEnds + EQ_AFTER_CUT_SEC);
+    move = { ...move, fromLowDb: EQ_LOW_CUT_DB };
+  }
   applyEqMove(input.target, move, startCtx, input.ctxNow);
-  return move;
+  return { ...move, endsAtCtx: startCtx + move.rampSec };
 }

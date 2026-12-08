@@ -216,6 +216,58 @@ describe("a low cut is always undone", () => {
   });
 });
 
+describe("the bass comes back as slowly as it left", () => {
+  it("takes the same time to return as to cut, at every tempo", () => {
+    for (const bpm of [100, 128, 160]) {
+      const song = analysis({ bpm, buildDropPairs: [{ buildAtSec: 130, dropAtSec: 140 }] });
+      const cut = planEqMove(ctx({ analysis: song, currentTimeSec: 126 }))!;
+      expect(cut.kind).toBe("low-cut-into-build");
+      const back = planEqMove(ctx({ analysis: song, currentTimeSec: 136, lastMoveAtSec: cut.startSec, cutAtSec: cut.startSec }))!;
+      expect(back.kind).toBe("bass-return-on-drop");
+      expect(back.rampSec).toBeCloseTo(cut.rampSec, 6);
+      expect(planEqMove(ctx({ analysis: song, currentTimeSec: 136, currentLowDb: EQ_LOW_CUT_DB }))!.rampSec).toBeCloseTo(cut.rampSec, 6);
+    }
+  });
+});
+
+describe("a return planned before its cut has finished", () => {
+  const target = () => ({ lowShelfGain: new FakeParam(0), highShelfGain: new FakeParam(0) });
+  const tick = (song: TrackAnalysis, t: ReturnType<typeof target>, over: Partial<Parameters<typeof runDjEqTick>[0]>) =>
+    runDjEqTick({ ...ctx({ analysis: song, currentTimeSec: 126 }), target: t, ctxNow: 500, playbackRate: 1, enabled: true, ...over })!;
+  /** The cut, then its return planned a quarter second later, with the audio clock a few milliseconds off the playhead. */
+  function cutThenReturn(song: TrackAnalysis) {
+    const t = target();
+    const cut = tick(song, t, {});
+    const cutCalls = t.lowShelfGain.calls.length;
+    const back = tick(song, t, { currentTimeSec: 126.25, ctxNow: 500.246, lastMoveAtSec: cut.startSec, cutAtSec: cut.startSec, cutEndsAtCtx: cut.endsAtCtx });
+    return { cut, back, calls: t.lowShelfGain.calls.slice(cutCalls) };
+  }
+
+  it("ramps up from the cut level, not from where the knob still is, so the bass never jumps back", () => {
+    const { cut, back, calls } = cutThenReturn(analysis({ buildDropPairs: [{ buildAtSec: 130, dropAtSec: 132 }] }));
+    expect(cut.kind).toBe("low-cut-into-build");
+    expect(back.kind).toBe("bass-return-on-drop");
+    const start = calls[0][1];
+    expect(calls).toEqual([["cancel", start], ["set", EQ_LOW_CUT_DB, start], ["ramp", 0, back.endsAtCtx]]);
+    expect(back.endsAtCtx).toBeCloseTo(start + back.rampSec, 6);
+  });
+
+  it("never starts before the cut has finished, so it cannot wipe the cut out (a slow song with a sudden drop)", () => {
+    // at 100 BPM the cut takes a whole bar, and a drop in the same bar as its build puts the return on the very instant the cut ends
+    const { cut, back, calls } = cutThenReturn(analysis({ bpm: 100, buildDropPairs: [{ buildAtSec: 130, dropAtSec: 130.5 }] }));
+    expect(back.startSec - cut.startSec).toBeCloseTo(cut.rampSec, 6);
+    expect(calls[0][1]).toBeGreaterThan(cut.endsAtCtx);
+    expect(calls[0][1] - cut.endsAtCtx).toBeLessThan(0.05);
+  });
+
+  it("reads the knob once the cut is done, so a shelf something else has put back is left where it is", () => {
+    const t = target();
+    const song = analysis({ buildDropPairs: [{ buildAtSec: 130, dropAtSec: 132 }] });
+    tick(song, t, { currentTimeSec: 140, lastMoveAtSec: 128, cutAtSec: 128, cutEndsAtCtx: 490 });
+    expect(t.lowShelfGain.calls[1][1]).toBe(0);
+  });
+});
+
 describe("releaseLowCut", () => {
   it("drops what was scheduled and ramps the bass back to flat from where it is", () => {
     const calls: unknown[][] = [];

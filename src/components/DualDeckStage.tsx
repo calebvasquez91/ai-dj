@@ -1103,13 +1103,13 @@ export function DualDeckStage() {
   const djMoveRefs = { audioCtxRef, masterGainRef, deckNodesRef, activeDeckRef, deckEl };
 
   // DJ EQ (lib/djEq.ts): a low cut into a build, the bass back on the drop (always undone), a high lift in a peak. At most one move per eight bars.
-  const eqState = useRef<{ lastMoveAtSec: number | null; cutAtSec: number | null; returnEndsAtCtx: number | null }>({ lastMoveAtSec: null, cutAtSec: null, returnEndsAtCtx: null });
+  const eqState = useRef<{ lastMoveAtSec: number | null; cutAtSec: number | null; cutEndsAtCtx: number | null; returnEndsAtCtx: number | null }>({ lastMoveAtSec: null, cutAtSec: null, cutEndsAtCtx: null, returnEndsAtCtx: null });
   useDjMoveLoop<DeckNodes>({
     enabled: DJ_EQ_ENABLED,
     intervalMs: 250,
     ...djMoveRefs,
     onTick: ({ analysis, ctx, nodes, other, el, durationSec, newSong, moves }) => {
-      if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null, returnEndsAtCtx: null };
+      if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null, cutEndsAtCtx: null, returnEndsAtCtx: null };
       if (!moves.settings.djEq) {
         // switched off while the DJ's own low cut is on: bring the bass back now, not at the drop (and not never, when the return is not planned yet)
         if (djHoldsBass(eqState.current, ctx.currentTime)) {
@@ -1128,6 +1128,7 @@ export function DualDeckStage() {
         currentTimeSec: el.currentTime,
         lastMoveAtSec: eqState.current.lastMoveAtSec,
         cutAtSec: eqState.current.cutAtSec,
+        cutEndsAtCtx: eqState.current.cutEndsAtCtx,
         currentLowDb: nodes.lowShelf.gain.value,
         target: { lowShelfGain: nodes.lowShelf.gain, highShelfGain: nodes.eqHigh.gain, incomingLowShelfGain: other?.lowShelf.gain ?? null },
         ctxNow: ctx.currentTime,
@@ -1137,8 +1138,9 @@ export function DualDeckStage() {
       if (!move) return;
       // a low cut stays on the books until the bass is brought back
       const cutAtSec = move.kind === "low-cut-into-build" ? move.startSec : move.kind === "bass-return-on-drop" ? null : eqState.current.cutAtSec;
-      const returnEndsAtCtx = move.kind === "bass-return-on-drop" ? ctx.currentTime + (move.startSec - el.currentTime) / Math.max(0.1, el.playbackRate || 1) + move.rampSec : eqState.current.returnEndsAtCtx;
-      eqState.current = { lastMoveAtSec: move.startSec, cutAtSec, returnEndsAtCtx };
+      const cutEndsAtCtx = move.kind === "low-cut-into-build" ? move.endsAtCtx : eqState.current.cutEndsAtCtx;
+      const returnEndsAtCtx = move.kind === "bass-return-on-drop" ? move.endsAtCtx : eqState.current.returnEndsAtCtx;
+      eqState.current = { lastMoveAtSec: move.startSec, cutAtSec, cutEndsAtCtx, returnEndsAtCtx };
       // the hand-off is over (the tick above would have returned): whatever the listener left on the board is no longer what the deck is doing
       useEqBoard.getState().releaseBands([...(move.lowDb !== undefined ? (["low"] as const) : []), ...(move.highDb !== undefined ? (["high"] as const) : [])]);
       moves.setReadout("eq", `${move.kind.replace(/-/g, " ")} (${move.reason})`);
@@ -1229,9 +1231,9 @@ export function DualDeckStage() {
     board.resetForNewSong();
   }, [currentTrack?.id, audioCtxRef, deckNodesRef]);
 
-  // Stutter (lib/stutter.ts): at an energy peak or a drop, no more than once every 16 bars, never in the last 30 seconds of a song or on a deck that is
+  // Stutter (lib/stutter.ts): at an energy peak or a drop, not in the first 32 bars after a song takes over, no more than once every 16 bars, never in the last 30 seconds of a song or on a deck that is
   // being faded; the deck's own delay line repeats one slice on the beat. The "Stutter now" button does the same on the next beat.
-  const stutterState = useRef<{ lastMoveAtSec: number | null; handledManual: number }>({ lastMoveAtSec: null, handledManual: 0 });
+  const stutterState = useRef<{ lastMoveAtSec: number | null; playingSinceSec: number; handledManual: number }>({ lastMoveAtSec: null, playingSinceSec: 0, handledManual: 0 });
   useDjMoveLoop<DeckNodes>({
     enabled: STUTTER_ENABLED,
     intervalMs: 100,
@@ -1241,6 +1243,8 @@ export function DualDeckStage() {
     },
     onTick: ({ track, analysis, ctx, nodes, el, durationSec, newSong, moves, store }) => {
       if (newSong) stutterState.current.lastMoveAtSec = null;
+      // where this song was when it took over (this loop does not run during a mix); a seek back to before that moves it back too
+      stutterState.current.playingSinceSec = newSong ? el.currentTime : Math.min(stutterState.current.playingSinceSec, el.currentTime);
       const manual = moves.manualStutterRequestId !== stutterState.current.handledManual;
       stutterState.current.handledManual = moves.manualStutterRequestId;
       // a deck that is being faded (a mix in or out has begun) is left alone: the stutter writes this deck's fade level
@@ -1269,6 +1273,7 @@ export function DualDeckStage() {
         durationSec,
         currentTimeSec: el.currentTime,
         lastMoveAtSec: stutterState.current.lastMoveAtSec,
+        playingSinceSec: stutterState.current.playingSinceSec,
         genre,
         mode: store.djMode,
         frequency: moves.settings.stutterFrequency,
