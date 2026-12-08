@@ -1103,13 +1103,13 @@ export function DualDeckStage() {
   const djMoveRefs = { audioCtxRef, masterGainRef, deckNodesRef, activeDeckRef, deckEl };
 
   // DJ EQ (lib/djEq.ts): a low cut into a build, the bass back on the drop (always undone), a high lift in a peak. At most one move per eight bars.
-  const eqState = useRef<{ lastMoveAtSec: number | null; cutAtSec: number | null; returnEndsAtCtx: number | null }>({ lastMoveAtSec: null, cutAtSec: null, returnEndsAtCtx: null });
+  const eqState = useRef<{ lastMoveAtSec: number | null; cutAtSec: number | null; cutEndsAtCtx: number | null; returnEndsAtCtx: number | null }>({ lastMoveAtSec: null, cutAtSec: null, cutEndsAtCtx: null, returnEndsAtCtx: null });
   useDjMoveLoop<DeckNodes>({
     enabled: DJ_EQ_ENABLED,
     intervalMs: 250,
     ...djMoveRefs,
     onTick: ({ analysis, ctx, nodes, other, el, durationSec, newSong, moves }) => {
-      if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null, returnEndsAtCtx: null };
+      if (newSong) eqState.current = { lastMoveAtSec: null, cutAtSec: null, cutEndsAtCtx: null, returnEndsAtCtx: null };
       if (!moves.settings.djEq) {
         // switched off while the DJ's own low cut is on: bring the bass back now, not at the drop (and not never, when the return is not planned yet)
         if (djHoldsBass(eqState.current, ctx.currentTime)) {
@@ -1128,6 +1128,7 @@ export function DualDeckStage() {
         currentTimeSec: el.currentTime,
         lastMoveAtSec: eqState.current.lastMoveAtSec,
         cutAtSec: eqState.current.cutAtSec,
+        cutEndsAtCtx: eqState.current.cutEndsAtCtx,
         currentLowDb: nodes.lowShelf.gain.value,
         target: { lowShelfGain: nodes.lowShelf.gain, highShelfGain: nodes.eqHigh.gain, incomingLowShelfGain: other?.lowShelf.gain ?? null },
         ctxNow: ctx.currentTime,
@@ -1137,8 +1138,9 @@ export function DualDeckStage() {
       if (!move) return;
       // a low cut stays on the books until the bass is brought back
       const cutAtSec = move.kind === "low-cut-into-build" ? move.startSec : move.kind === "bass-return-on-drop" ? null : eqState.current.cutAtSec;
-      const returnEndsAtCtx = move.kind === "bass-return-on-drop" ? ctx.currentTime + (move.startSec - el.currentTime) / Math.max(0.1, el.playbackRate || 1) + move.rampSec : eqState.current.returnEndsAtCtx;
-      eqState.current = { lastMoveAtSec: move.startSec, cutAtSec, returnEndsAtCtx };
+      const cutEndsAtCtx = move.kind === "low-cut-into-build" ? move.endsAtCtx : eqState.current.cutEndsAtCtx;
+      const returnEndsAtCtx = move.kind === "bass-return-on-drop" ? move.endsAtCtx : eqState.current.returnEndsAtCtx;
+      eqState.current = { lastMoveAtSec: move.startSec, cutAtSec, cutEndsAtCtx, returnEndsAtCtx };
       // the hand-off is over (the tick above would have returned): whatever the listener left on the board is no longer what the deck is doing
       useEqBoard.getState().releaseBands([...(move.lowDb !== undefined ? (["low"] as const) : []), ...(move.highDb !== undefined ? (["high"] as const) : [])]);
       moves.setReadout("eq", `${move.kind.replace(/-/g, " ")} (${move.reason})`);

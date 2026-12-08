@@ -30,7 +30,7 @@ export interface EqMove {
   rampSec: number;
   /** Target of the low shelf (dB) at the end of the ramp, for the playing deck; undefined when it does not move. */
   lowDb?: number;
-  /** Where the low shelf's ramp starts from, when that is not where the shelf is at the time the move is planned. */
+  /** Where the low shelf's ramp starts from, when that is not where the shelf is at the time the move is scheduled. */
   fromLowDb?: number;
   /** Target of the high shelf (dB). */
   highDb?: number;
@@ -89,11 +89,7 @@ function planBassReturn(ctx: EqContext): EqMove | null {
   const energy = energyAt(analysis, now, durationSec) ?? 0;
   const make = (start: number, tail: string): EqMove => {
     const rampBeats = rampBeatsFor(bpm, EQ_CUT_RAMP_BEATS);
-    const rampSec = rampBeats * beat;
-    // The return is often put on the clock while the cut it undoes is still to come or part way down. The shelf reads higher than it will be when the return
-    // starts, and a ramp from that reading would jump the bass straight back, so it starts from the cut's level. Once the cut is surely done, the shelf is read.
-    const cutStillMoving = now < (ctx.cutAtSec ?? 0) + rampSec + beat;
-    return { kind: "bass-return-on-drop", startSec: start, rampBeats, rampSec, lowDb: 0, ...(cutStillMoving ? { fromLowDb: EQ_LOW_CUT_DB } : {}), usesBassStem: false, reason: reasonLine(energy, bpm, tail) };
+    return { kind: "bass-return-on-drop", startSec: start, rampBeats, rampSec: rampBeats * beat, lowDb: 0, usesBassStem: false, reason: reasonLine(energy, bpm, tail) };
   };
   const drops = analysis.buildDropPairs.map((p) => p.dropAtSec).filter((d) => d >= (ctx.cutAtSec ?? 0));
   const upcoming = drops.filter((d) => d >= now && d <= horizon).sort((a, b) => a - b)[0];
@@ -263,14 +259,30 @@ export interface EqTickInput extends EqContext {
   ctxNow: number;
   playbackRate: number;
   enabled: boolean;
+  /** When the low cut that `cutAtSec` stands for finishes ramping down, on the audio clock. */
+  cutEndsAtCtx?: number | null;
 }
 
-/** One tick of the player's clock: plan, and if there is a move, schedule it. Returns the move (for the readout) or null. */
-export function runDjEqTick(input: EqTickInput): EqMove | null {
+/** A return starts at least this long after its cut has finished: scheduling it clears everything from its start on, which must not include the end of the cut. */
+export const EQ_AFTER_CUT_SEC = 0.01;
+
+/**
+ * One tick of the player's clock: plan, and if there is a move, schedule it. Returns the move (for the readout) with the audio-clock time its ramp
+ * finishes, or null.
+ *
+ * A bass return is often scheduled while the cut it undoes is still to come or part way down. It then waits for the cut to finish and ramps up from the
+ * cut's level: the shelf's reading at that moment is higher than it will be, and a ramp from it would jump the bass straight back.
+ */
+export function runDjEqTick(input: EqTickInput): (EqMove & { endsAtCtx: number }) | null {
   if (!input.enabled) return null;
-  const move = planEqMove(input);
+  let move = planEqMove(input);
   if (!move) return null;
-  const startCtx = input.ctxNow + (move.startSec - input.currentTimeSec) / Math.max(0.1, input.playbackRate);
+  let startCtx = Math.max(input.ctxNow, input.ctxNow + (move.startSec - input.currentTimeSec) / Math.max(0.1, input.playbackRate));
+  const cutEnds = input.cutAtSec != null ? (input.cutEndsAtCtx ?? null) : null;
+  if (move.kind === "bass-return-on-drop" && cutEnds != null && input.ctxNow < cutEnds + EQ_AFTER_CUT_SEC) {
+    startCtx = Math.max(startCtx, cutEnds + EQ_AFTER_CUT_SEC);
+    move = { ...move, fromLowDb: EQ_LOW_CUT_DB };
+  }
   applyEqMove(input.target, move, startCtx, input.ctxNow);
-  return move;
+  return { ...move, endsAtCtx: startCtx + move.rampSec };
 }
