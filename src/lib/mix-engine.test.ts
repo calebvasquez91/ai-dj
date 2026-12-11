@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  AUTO_CHECK_SEC,
+  AUTO_DJ_OFF_FADE_SEC,
   MAX_ACTIVE_PLAY_SEC,
   MAX_OVERLAP_SEC,
-  MIN_CROSSFADE_SEC,
+  MIN_OVERLAP_SEC,
   brakeGainCurves,
   camelotCompatibility,
   chooseTransition,
@@ -10,6 +12,7 @@ import {
   equalPowerCurves,
   equalPowerGains,
   mashupGainCurves,
+  naturalEndDue,
   QUICK_OUT_CATEGORIES,
   quickOutCurves,
   overlapSecFor,
@@ -53,7 +56,7 @@ describe("planTransition", () => {
     });
     expect(plan.tempoSync).toBe(true);
     expect(["blend", "eq-filter"]).toContain(plan.category);
-    expect(plan.windowBeats).toBeGreaterThanOrEqual(8);
+    expect(plan.windowBeats).toBeCloseTo(4); // one bar of overlap
   });
 
   it("picks a tempo-insensitive, hip-hop-flavored transition for far-apart BPMs with a hip-hop persona", () => {
@@ -973,13 +976,14 @@ describe("chooseTransition — vocal stem bonus", () => {
 });
 
 describe("how long two songs may overlap (the first song must be out soon after the second is in)", () => {
-  it("overlapSecFor is two bars, held between the shortest crossfade and 6 s", () => {
-    expect(overlapSecFor(120)).toBeCloseTo(4); // two bars at 120 BPM
-    expect(overlapSecFor(90)).toBeCloseTo(5.33, 1);
-    expect(overlapSecFor(60)).toBe(MAX_OVERLAP_SEC); // a slow tempo: two bars would be 8 s
-    expect(overlapSecFor(200)).toBe(MIN_CROSSFADE_SEC); // a fast one: 2.4 s would be shorter than any crossfade
-    expect(overlapSecFor(0)).toBeCloseTo(4); // no tempo: the 120 BPM default
-    expect(overlapSecFor(NaN)).toBeCloseTo(4);
+  it("overlapSecFor is one bar, held between 1.5 s and 3 s", () => {
+    expect(overlapSecFor(120)).toBeCloseTo(2); // a bar at 120 BPM
+    expect(overlapSecFor(90)).toBeCloseTo(2.67, 1);
+    expect(overlapSecFor(60)).toBe(MAX_OVERLAP_SEC); // a slow tempo: a bar would be 4 s
+    expect(overlapSecFor(200)).toBe(MIN_OVERLAP_SEC); // a fast one: 1.2 s would be heard as a cut
+    expect(overlapSecFor(0)).toBeCloseTo(2); // no tempo: the 120 BPM default
+    expect(overlapSecFor(NaN)).toBeCloseTo(2);
+    expect([MIN_OVERLAP_SEC, MAX_OVERLAP_SEC]).toEqual([1.5, 3]);
   });
 
   it("quickOutGains: the first song is silent at the end, the loudness stays even, and it goes out sooner than an equal-power fade would", () => {
@@ -1039,7 +1043,7 @@ describe("how long two songs may overlap (the first song must be out soon after 
   };
   const forced = (id: string, bpm: number, overrideSec?: number, byGenre = true) => planTransition(forcedArgs(id, bpm, overrideSec, byGenre));
 
-  it("every plain-overlap transition has a window of at most two bars (3 to 6 s) and the quick-out hand-over", () => {
+  it("every plain-overlap transition has a window of at most one bar (1.5 to 3 s) and the quick-out hand-over", () => {
     const ids = transitions.filter((t) => QUICK_OUT_CATEGORIES.has(t.category)).map((t) => t.id);
     expect(ids.length).toBeGreaterThan(5);
     let checked = 0;
@@ -1050,7 +1054,7 @@ describe("how long two songs may overlap (the first song must be out soon after 
         checked++;
         expect(plan.handOver, `${id} @ ${bpm}`).toBe("quick-out");
         expect(plan.windowSec, `${id} @ ${bpm}`).toBeLessThanOrEqual(overlapSecFor(bpm) + 1e-9);
-        expect(plan.windowSec, `${id} @ ${bpm}`).toBeGreaterThanOrEqual(MIN_CROSSFADE_SEC);
+        expect(plan.windowSec, `${id} @ ${bpm}`).toBeGreaterThanOrEqual(MIN_OVERLAP_SEC);
         expect(plan.windowSec).toBeLessThanOrEqual(MAX_OVERLAP_SEC);
       }
     }
@@ -1069,6 +1073,18 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(checked).toBeGreaterThan(0);
   });
 
+  it("the longer techniques overlap for half as many beats as they did: riser and drop swap 8, tempo ramp 32, vocal layering 8, reverse 4", () => {
+    const beats: [string, number][] = [["riser-uplift", 8], ["drop-swap", 8], ["tempo-ramp-blend", 32], ["vocal-layering", 8], ["reverse-out", 4]];
+    let checked = 0;
+    for (const [id, expected] of beats) {
+      const plan = forced(id, 120);
+      if (plan.transitionId !== id) continue; // refused for this pair (stems, cue points)
+      checked++;
+      expect(plan.windowSec, id).toBeCloseTo((expected * 60) / 120);
+    }
+    expect(checked).toBeGreaterThanOrEqual(3);
+  });
+
   it("vocal layering keeps its own length (the acapella needs the window)", () => {
     const plan = forced("vocal-layering", 128);
     if (plan.transitionId === "vocal-layering") {
@@ -1078,7 +1094,7 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(QUICK_OUT_CATEGORIES.has("vocal")).toBe(false);
   });
 
-  it("a length the genre planner chose is still held to two bars, unlike the person's own", () => {
+  it("a length the genre planner chose is still held to a bar, unlike the person's own", () => {
     const planned = planTransition({ ...forcedArgs("phrase-blend", 128), overrideSec: 16, overrideIsPlanned: true });
     expect(planned.handOver).toBe("quick-out");
     expect(planned.windowSec).toBeLessThanOrEqual(overlapSecFor(128) + 1e-9);
@@ -1094,9 +1110,21 @@ describe("how long two songs may overlap (the first song must be out soon after 
     expect(plan.windowSec).toBeGreaterThan(MAX_OVERLAP_SEC);
   });
 
-  it("the person's own crossfade length is honoured, not cut to two bars", () => {
+  it("the person's own crossfade length is honoured, not cut to a bar", () => {
     const plan = forced("long-blend", 128, 20);
     expect(plan.windowSec).toBeCloseTo(20);
     expect(plan.handOver).toBe("equal-power");
+  });
+});
+
+describe("naturalEndDue", () => {
+  it("starts one check early, so a late check still leaves the whole window", () => {
+    expect(naturalEndDue(AUTO_DJ_OFF_FADE_SEC + AUTO_CHECK_SEC + 0.01, AUTO_DJ_OFF_FADE_SEC)).toBe(false);
+    expect(naturalEndDue(AUTO_DJ_OFF_FADE_SEC + AUTO_CHECK_SEC, AUTO_DJ_OFF_FADE_SEC)).toBe(true);
+  });
+
+  it("adds the extra lead of a song still being fetched", () => {
+    expect(naturalEndDue(6, 2, 4)).toBe(true);
+    expect(naturalEndDue(6, 2)).toBe(false);
   });
 });
