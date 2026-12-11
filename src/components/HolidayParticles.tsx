@@ -99,6 +99,7 @@ export function HolidayParticles({ theme }: { theme: HolidayTheme }) {
       reduceMotion: reduce.matches,
       cores: navigator.hardwareConcurrency,
       memoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? null,
+      density: theme.particles.density,
     });
     if (count === 0) return; // reduced motion: no particles at all
 

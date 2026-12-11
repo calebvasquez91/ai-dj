@@ -37,7 +37,8 @@ export interface HolidayTheme {
    * The particles' colours, drawn from the holiday's own palette. For the "emoji" shape each particle is one of `glyphs` instead (it picks by the same
    * index as a colour, so `colors` has one entry per glyph and only gives the count).
    */
-  particles: { shape: ParticleShape; motion: ParticleMotion; colors: readonly string[]; glyphs?: readonly string[] };
+  /** `density` multiplies how many are on screen (1 when absent). */
+  particles: { shape: ParticleShape; motion: ParticleMotion; colors: readonly string[]; glyphs?: readonly string[]; density?: number };
   /** Recolours the ambient equalizer bars behind every page while the playlist plays: bottom, middle and top of each bar. Absent: the app's own colours. */
   lights?: { low: string; mid: string; high: string };
   /** The particles show only while a song is actually playing (not while the playlist is just the active one, paused). */
@@ -50,7 +51,7 @@ export const HOLIDAY_THEMES: Readonly<Record<HolidayId, HolidayTheme>> = {
     label: "Christmas",
     waveform: { from: "#34d058", to: "#ff5c5c" },
     accent: { from: "#ff5c5c", to: "#34d058" },
-    particles: { shape: "snowflake", motion: "fall", colors: ["#ffffff", "#e6f0ff", "#ffd6d6"] },
+    particles: { shape: "snowflake", motion: "fall", colors: ["#ffffff", "#e6f0ff", "#ffd6d6"], density: 4 },
   },
   valentines: {
     id: "valentines",

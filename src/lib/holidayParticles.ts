@@ -8,11 +8,11 @@ export const PARTICLES_LOW_END = 8;
 /** The effect is drawn at most this many times a second. */
 export const PARTICLE_FPS = 30;
 
-/** How many particles to run: none when reduced motion is on, fewer on a weak device (few cores or little memory). */
-export function particleBudget(args: { reduceMotion: boolean; cores?: number | null; memoryGb?: number | null }): number {
+/** How many particles to run: none when reduced motion is on, fewer on a weak device (few cores or little memory). `density` multiplies a theme's count (snow wants many more than hearts or cars). */
+export function particleBudget(args: { reduceMotion: boolean; cores?: number | null; memoryGb?: number | null; density?: number }): number {
   if (args.reduceMotion) return 0;
   const weak = (args.cores != null && args.cores <= 4) || (args.memoryGb != null && args.memoryGb <= 4);
-  return weak ? PARTICLES_LOW_END : PARTICLES_NORMAL;
+  return Math.round((weak ? PARTICLES_LOW_END : PARTICLES_NORMAL) * (args.density ?? 1));
 }
 
 export interface Particle {

@@ -19,6 +19,11 @@ describe("particleBudget", () => {
     expect(PARTICLES_LOW_END).toBeLessThan(PARTICLES_NORMAL);
     expect(PARTICLES_NORMAL).toBeLessThanOrEqual(24);
   });
+  it("multiplies the count by a theme's density, and still shows none with reduced motion", () => {
+    expect(particleBudget({ reduceMotion: false, density: 4 })).toBe(PARTICLES_NORMAL * 4);
+    expect(particleBudget({ reduceMotion: false, cores: 4, density: 4 })).toBe(PARTICLES_LOW_END * 4);
+    expect(particleBudget({ reduceMotion: true, density: 4 })).toBe(0);
+  });
 });
 
 describe("createParticle", () => {
