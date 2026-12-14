@@ -11,6 +11,8 @@ import { ARC_KEY_WEIGHT, estimateEnergies, orderByEnergyArc } from "@/lib/curate
 import { PROFILES, type EnergyArc, type EventProfile } from "@/lib/curate/profiles";
 import { profileOf, selectTracks, shortfallOf, type Selection, type Shortfall } from "@/lib/curate/select";
 import type { CurationSpec } from "@/lib/curate/spec";
+import type { PlaylistSignal } from "@/lib/curate/mentions";
+import { artistKeyOf } from "@/lib/curate/vibe";
 import type { Track } from "@/types/music";
 
 export interface PreviewTrack {
@@ -66,6 +68,8 @@ const decadeLabel = (from: number, to: number) => {
 
 /** A short name for a playlist from its spec: "90s R&B Workout", "Chill House". */
 export function titleFromSpec(spec: CurationSpec): string {
+  if (spec.artists?.length) return `${spec.artists.slice(0, 2).join(" & ")} ${spec.artistOnly ? "Only" : "Mix"}`.slice(0, 60);
+  if (spec.like) return `Like ${spec.like}`.slice(0, 60);
   const parts: string[] = [];
   const mood = spec.moods.find((m) => m !== "workout" && m !== "party");
   if (mood && !profileOf(spec)) parts.push(mood.replace(/(^|-)\w/g, (c) => c.toUpperCase()).replace("-", " "));
@@ -89,12 +93,19 @@ const ARC_WORDS: Record<EnergyArc, string> = {
 };
 
 /** One or two plain sentences about the result. */
-export function describeLocal(spec: CurationSpec, count: number, runtimeSec: number, arc: EnergyArc): string {
+export function describeLocal(spec: CurationSpec, count: number, runtimeSec: number, arc: EnergyArc, anchored = 0): string {
   const what = [spec.subgenres[0], ...spec.genres].filter(Boolean).slice(0, 2).join(" and ") || "your music";
   const era = spec.eraRange ? ` from ${decadeLabel(spec.eraRange.from, spec.eraRange.to)}` : "";
   const profile = profileOf(spec);
   const occasion = profile && profile.id !== "open" ? ` for a ${profile.label.toLowerCase()}` : "";
   const clean = spec.explicitPolicy === "clean-only" ? " Clean tracks only." : "";
+  const source = spec.artists?.length ? spec.artists.join(" and ") : spec.like;
+  if (source) {
+    const own = spec.artists?.length ? `by ${source}` : `from ${source}`;
+    const others = count - anchored;
+    const mix = anchored === 0 ? `none ${own} fit the rest of the request, so these share the sound` : others > 0 ? `${anchored} ${own} and ${others} with a similar sound` : `all ${own}`;
+    return `${count} track${count === 1 ? "" : "s"}: ${mix}${era}${occasion}, about ${Math.round(runtimeSec / 60)} minutes, ${ARC_WORDS[arc]}.${clean}`;
+  }
   return `${count} track${count === 1 ? "" : "s"} of ${what}${era}${occasion}, about ${Math.round(runtimeSec / 60)} minutes, ${ARC_WORDS[arc]}.${clean}`;
 }
 
@@ -108,13 +119,30 @@ export interface CurationInputs {
   /** The loudness (mean waveform level 0-1) of the tracks that were chosen, by id; absent ids are treated as unknown. */
   loudnessOf?: (trackId: string) => number | null;
   seed?: number;
+  /** The playlists that teach what goes together (lib/curate/vibe.ts). */
+  playlists?: readonly PlaylistSignal[];
   /** How much a genre jump between neighbours costs in the order (lib/genreTransitions.ts GENRE_FLOW_WEIGHT), or 0. Set only when genre-aware transitions are on for the person asking. */
   genreFlowWeight?: number;
 }
 
 /** What the server needs before it can order: the selection (so it can fetch loudness for just those tracks). */
-export function selectForCuration(inputs: Pick<CurationInputs, "spec" | "library" | "bpmOf" | "seed">): Selection {
-  return selectTracks(inputs.spec, inputs.library, inputs.bpmOf, inputs.seed ?? 0);
+export function selectForCuration(inputs: Pick<CurationInputs, "spec" | "library" | "bpmOf" | "seed" | "playlists">): Selection {
+  return selectTracks(inputs.spec, inputs.library, inputs.bpmOf, inputs.seed ?? 0, inputs.playlists);
+}
+
+/** Moves a song that follows one by the same artist a few places later, where another artist can take its place. */
+function separateArtists<T extends { id: string }>(order: T[], artistOf: (id: string) => string): T[] {
+  const out = [...order];
+  const same = (a: number, b: number) => a >= 0 && b < out.length && artistOf(out[a].id) !== "" && artistOf(out[a].id) === artistOf(out[b].id);
+  for (let i = 1; i < out.length; i++) {
+    if (!same(i - 1, i)) continue;
+    for (let j = i + 1; j < Math.min(out.length, i + 6); j++) {
+      [out[i], out[j]] = [out[j], out[i]];
+      if (!same(i - 1, i) && !same(j - 1, j) && !same(j, j + 1)) break;
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+  }
+  return out;
 }
 
 /** Orders a selection along the energy arc and builds the preview. */
@@ -123,7 +151,7 @@ export function finishCuration(inputs: CurationInputs, selection: Selection): Cu
   const profile = profileOf(spec);
   const arc: EnergyArc = spec.energyArc ?? profile?.energyArc ?? PROFILES.open.energyArc;
   const energies = estimateEnergies(selection.chosen.map((c) => ({ id: c.track.id, loudness: loudnessOf?.(c.track.id) ?? null, bpm: feelTempo(c.bpm, c.track), genre: genresOfTrack(c.track)[0]?.genre })));
-  const order = orderByEnergyArc(
+  const planned = orderByEnergyArc(
     selection.chosen.map((c) => ({ id: c.track.id, energy: energies.get(c.track.id) ?? 0.5, bpm: c.bpm, genre: genresOfTrack(c.track)[0]?.genre, camelot: camelotOf?.(c.track) ?? null })),
     arc,
     seed,
@@ -131,6 +159,8 @@ export function finishCuration(inputs: CurationInputs, selection: Selection): Cu
     camelotOf ? ARC_KEY_WEIGHT : 0
   );
   const byId = new Map(selection.chosen.map((c) => [c.track.id, c]));
+  // Named artists are a big share of the list, so their songs are kept apart; "only them" has nobody to put between.
+  const order = spec.artists?.length && !spec.artistOnly ? separateArtists(planned, (id) => artistKeyOf(byId.get(id)!.track)) : planned;
   const tracks: PreviewTrack[] = order.map((o) => {
     const c = byId.get(o.id)!;
     return { id: c.track.id, title: c.track.title, artist: c.track.artist, durationSec: c.track.durationSec, energy: o.energy, bpm: c.bpm, genre: genresOfTrack(c.track)[0]?.genre, ...(camelotOf ? { camelot: o.camelot ?? null } : {}), ...(c.track.moods?.length ? { moods: c.track.moods } : {}), ...(c.track.year != null ? { year: c.track.year } : {}) };
@@ -138,12 +168,12 @@ export function finishCuration(inputs: CurationInputs, selection: Selection): Cu
   const runtimeSec = tracks.reduce((s, t) => s + (t.durationSec || 0), 0);
   return {
     title: titleFromSpec(spec),
-    description: describeLocal(spec, tracks.length, runtimeSec, arc),
+    description: describeLocal(spec, tracks.length, runtimeSec, arc, selection.anchored),
     tracks,
     runtimeSec,
     arc,
     profile: profile?.id ?? null,
-    shortfall: shortfallOf(spec, library, bpmOf, selection),
+    shortfall: shortfallOf(spec, library, bpmOf, selection, inputs.playlists),
     unknownYear: selection.unknownYear,
     unknownRating: selection.unknownRating,
     notes: inputs.notes ?? [],

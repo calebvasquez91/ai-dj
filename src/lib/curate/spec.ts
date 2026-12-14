@@ -25,6 +25,12 @@ export interface CurationSpec {
   explicitPolicy?: ExplicitPolicy;
   targetLengthMinutes?: number;
   profile?: ProfileId;
+  /** Artists the request names, as the library spells them (lib/curate/mentions.ts). */
+  artists?: string[];
+  /** Only those artists, nobody similar. */
+  artistOnly?: boolean;
+  /** A playlist named as the model for this one. */
+  like?: string;
 }
 
 export interface SpecResult {
@@ -39,7 +45,7 @@ export const MAX_TARGET_MINUTES = 600;
 export const DEFAULT_TARGET_MINUTES = 45;
 const THIS_YEAR = new Date().getFullYear();
 
-export const CLARIFYING_QUESTION = "What kind of music should it be? Name a genre (like Hip-Hop or House), a feel (like chill or workout), or a decade.";
+export const CLARIFYING_QUESTION = "What kind of music should it be? Name an artist in your library, a genre (like Hip-Hop or House), a feel (like chill or workout), or a decade.";
 
 const clampYear = (n: number) => Math.min(THIS_YEAR + 1, Math.max(1900, Math.round(n)));
 
@@ -125,8 +131,15 @@ export function validateSpec(raw: unknown): SpecResult {
   }
   if (isProfileId(r.profile)) spec.profile = r.profile;
 
+  const artists = words(r.artists).map((a) => a.trim().slice(0, 80)).slice(0, 5);
+  if (artists.length > 0) {
+    spec.artists = artists;
+    if (r.artistOnly === true) spec.artistOnly = true;
+  }
+  if (typeof r.like === "string" && r.like.trim()) spec.like = r.like.trim().slice(0, 100);
+
   // A request with nothing the system can match on (no genre, mood, era, tempo or occasion) gets one question, not a guess.
-  const usable = genres.length + subgenres.length + moods.length > 0 || spec.eraRange || spec.bpmRange || spec.profile;
+  const usable = genres.length + subgenres.length + moods.length > 0 || spec.eraRange || spec.bpmRange || spec.profile || spec.artists || spec.like;
   const clarification = typeof r.clarification === "string" && r.clarification.trim() && !usable ? r.clarification.trim().slice(0, 300) : usable ? null : CLARIFYING_QUESTION;
   return { spec, clarification, notes };
 }

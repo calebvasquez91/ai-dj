@@ -23,7 +23,7 @@ export async function refineWithClaude(request: string, preview: CurationPreview
       request: request.slice(0, 500),
       arc: preview.arc,
       occasion: preview.profile,
-      asked: { genres: preview.spec.genres, subgenres: preview.spec.subgenres, moods: preview.spec.moods, era: preview.spec.eraRange ?? null, cleanOnly: preview.spec.explicitPolicy === "clean-only" },
+      asked: { ...(preview.spec.artists ? { artists: preview.spec.artists } : {}), ...(preview.spec.like ? { like: preview.spec.like } : {}), genres: preview.spec.genres, subgenres: preview.spec.subgenres, moods: preview.spec.moods, era: preview.spec.eraRange ?? null, cleanOnly: preview.spec.explicitPolicy === "clean-only" },
       tracks: preview.tracks.map((t) => ({ id: t.id, title: t.title, artist: t.artist, genre: t.genre ?? null, energy: Math.round(t.energy * 100) / 100, bpm: t.bpm ? Math.round(t.bpm) : null, key: t.camelot ?? null, moods: t.moods ?? [], year: t.year ?? null })),
     },
     maxTokens: 1500,

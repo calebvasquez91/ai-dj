@@ -7,7 +7,8 @@
  * What it will not do: it never claims a song is clean (the list's "not explicit" is an estimate, so a clean-only request leaves out only the songs the list
  * marks explicit), and it never reads a mood from a playlist name unless the song's own words gave none (djLibrary.libraryMoods).
  */
-import { normalize } from "@/lib/genres";
+import { aliasKey, normalize } from "@/lib/genres";
+import { splitArtists } from "@/lib/searchResults";
 import { MIN_MATCH_SCORE, scoreTrack } from "@/lib/curate/select";
 import { ARC_KEY_WEIGHT, orderByEnergyArc } from "@/lib/curate/energyArc";
 import { ENERGY_MISS_LIMIT, ENERGY_WEIGHT, MOOD_ENERGY, moodEnergyTarget } from "@/lib/curate/moodEnergy";
@@ -123,7 +124,7 @@ function asTrack(song: ListSong): Track {
 
 /** Whether a request names anything to score against; with nothing, every song would fit equally and a suggestion would mean nothing. */
 function hasConstraint(spec: CurationSpec): boolean {
-  return spec.genres.length > 0 || spec.subgenres.length > 0 || spec.moods.length > 0 || spec.eraRange != null || spec.bpmRange != null || spec.profile != null;
+  return spec.genres.length > 0 || spec.subgenres.length > 0 || spec.moods.length > 0 || spec.eraRange != null || spec.bpmRange != null || spec.profile != null || spec.artists != null;
 }
 
 export interface SuggestArgs {
@@ -140,10 +141,13 @@ export interface SuggestArgs {
 /** The songs of the list, not uploaded, that fit the request best, in the order the playlist's energy should run. */
 export function suggestFromList({ spec, songs, owned, arc, seed = 0, limit = MAX_LIST_SUGGESTIONS }: SuggestArgs): ListSuggestion[] {
   if (!hasConstraint(spec)) return [];
+  // A request for named artists suggests only their songs from the list.
+  const artists = new Set((spec.artists ?? []).map(aliasKey));
   const energyTarget = moodEnergyTarget(spec.moods);
   const scored: { song: ListSong; score: number }[] = [];
   for (const song of songs) {
     if (owned.has(song.key)) continue;
+    if (artists.size > 0 && !splitArtists(song.artist).some((a) => artists.has(aliasKey(a)))) continue;
     if (spec.explicitPolicy === "clean-only" && song.explicit === true) continue;
     const result = scoreTrack(asTrack(song), song.bpm, spec, { useEnergy: false });
     if (!result || result.score < MIN_MATCH_SCORE) continue;

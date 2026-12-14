@@ -8,12 +8,18 @@
  * counted so the preview can say so), and a tempo window when one was named. Moods and an occasion's tempo are preferences,
  * not requirements. When there are too few candidates the answer is a shortfall with what relaxing each condition would
  * add: the playlist is never padded with tracks of the wrong genre.
+ *
+ * Each song is picked once, in one version. Songs a DJ already put in playlists rank higher (lib/curate/vibe.ts). A request that names artists (or a playlist to
+ * sound like) takes some of their songs and fills the rest with songs that share their sound and sit beside them in playlists.
  */
 import { GENRES } from "@/lib/genres";
 import { genresOfTrack } from "@/lib/genreLibrary";
 import { bestTempoRatio } from "@/lib/tempoRatio";
+import { aliasKey } from "@/lib/genres";
+import { artistKeyOf, buildVibeIndex, creditsArtist, isPartOnly, similarity, songKeyOf, soundOf, versionRank, type VibeIndex } from "@/lib/curate/vibe";
+import type { PlaylistSignal } from "@/lib/curate/mentions";
 import { feelTempo } from "@/lib/songTempoKey";
-import { eligibleTracks, explicitStatusOf, type EligibleResult } from "@/lib/curate/eligibility";
+import { eligibleTracks, explicitStatusOf, isHolidayTrack, type EligibleResult } from "@/lib/curate/eligibility";
 import { DEFAULT_TARGET_MINUTES, type CurationSpec } from "@/lib/curate/spec";
 import { PROFILES, type EventProfile } from "@/lib/curate/profiles";
 import { moodEnergyTarget, proxyEnergy } from "@/lib/curate/moodEnergy";
@@ -24,6 +30,19 @@ export const MIN_MATCH_SCORE = 0.3;
 const MAX_CANDIDATES = 300;
 /** A shortfall is reported when the matching tracks cover less than this share of the length asked for. */
 export const SHORTFALL_RATIO = 0.9;
+
+/** How much being picked for a playlist, and sitting beside the other good matches there, add to a song's score. */
+const CURATED_BONUS = 0.25;
+const BESIDE_BONUS = 0.15;
+/** How many of the best matches the "beside" bonus is measured against. */
+const CORE_SIZE = 40;
+/** The named artists' (or playlist's) own share of the songs, when others are wanted too. */
+const ARTIST_SHARE = 0.4;
+const PLAYLIST_SHARE = 0.5;
+/** How much the request's own mood, occasion or tempo counts among the similar songs. */
+const REQUEST_WEIGHT = 0.6;
+/** A typical song, for guessing how many fill the length. */
+const TYPICAL_SONG_SEC = 200;
 
 const WEIGHTS = { genre: 0.5, mood: 0.2, era: 0.15, bpm: 0.15, energy: 0.2 } as const;
 /** How far (0-1) a song's rough energy may be from what the request's moods ask for before it counts as no fit at all. */
@@ -148,6 +167,92 @@ export interface Selection {
   availableSec: number;
   unknownYear: number;
   unknownRating: number;
+  /** How many of the chosen songs are by the named artists or from the named playlist. */
+  anchored: number;
+}
+
+/** Whether holiday songs belong: the request is for them, or most of what it is modelled on is holiday music. */
+export function wantsHoliday(spec: CurationSpec, anchors: readonly Track[] = []): boolean {
+  if (spec.genres.includes("Holiday") || spec.subgenres.some((s) => s === "Christmas" || s === "Hanukkah" || s === "Other Holidays")) return true;
+  return anchors.length > 0 && anchors.filter(isHolidayTrack).length > anchors.length / 2;
+}
+
+/** Playlists that hold only holiday music, by name. "Office Holiday Party" mixes in ordinary hits, so "holiday" alone is not enough. */
+const HOLIDAY_PLAYLIST = /christmas|xmas|holiday pack/i;
+
+/** Songs that are holiday music because a holiday playlist or any version of them says so. */
+function holidayKeys(library: readonly Track[], playlists: readonly PlaylistSignal[]): ReadonlySet<string> {
+  const listed = new Set(playlists.filter((p) => HOLIDAY_PLAYLIST.test(p.name)).flatMap((p) => p.trackIds));
+  return new Set(library.filter((t) => listed.has(t.id) || isHolidayTrack(t)).map(songKeyOf));
+}
+
+/** One from each named artist in turn, so the first one named does not take every place. */
+function takeTurns(songs: readonly Song[], artists: ReadonlySet<string>): Song[] {
+  if (artists.size < 2) return [...songs];
+  const queues = [...artists].map((a) => songs.filter((s) => creditsArtist(s.track, new Set([a]))));
+  const out: Song[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; queues.some((q) => i < q.length); i++) {
+    for (const queue of queues) {
+      const song = queue[i];
+      if (song && !seen.has(song.key)) {
+        seen.add(song.key);
+        out.push(song);
+      }
+    }
+  }
+  return out;
+}
+
+/** The library songs a request is modelled on: everything the named artists are on, and everything in the named playlist. */
+function anchorTracks(spec: CurationSpec, library: readonly Track[], playlists: readonly PlaylistSignal[]): { tracks: Track[]; artists: ReadonlySet<string>; listKeys: ReadonlySet<string> } {
+  const artists = new Set((spec.artists ?? []).map(aliasKey));
+  const listIds = new Set(spec.like ? playlists.filter((p) => p.name === spec.like).flatMap((p) => p.trackIds) : []);
+  const listKeys = new Set(library.filter((t) => listIds.has(t.id)).map(songKeyOf));
+  const tracks = artists.size + listKeys.size > 0 ? library.filter((t) => creditsArtist(t, artists) || listKeys.has(songKeyOf(t))) : [];
+  return { tracks, artists, listKeys };
+}
+
+interface Song extends ScoredTrack {
+  key: string;
+}
+
+/** Best first, then anyone past their share of the artist limit: a playlist is not one artist over and over while others fit. */
+function spreadArtists(songs: readonly Song[], limit: number): Song[] {
+  const count = new Map<string, number>();
+  const first: Song[] = [];
+  const rest: Song[] = [];
+  for (const song of songs) {
+    const artist = artistKeyOf(song.track);
+    const n = (count.get(artist) ?? 0) + 1;
+    count.set(artist, n);
+    (artist && n > limit ? rest : first).push(song);
+  }
+  return [...first, ...rest];
+}
+
+/** One scored entry per song: the best-ranked version that passes the request. */
+function scoreSongs(tracks: readonly Track[], spec: CurationSpec, bpmOf: (track: Track) => number | null, vibe: VibeIndex): Song[] {
+  const versions = new Map<string, Track[]>();
+  for (const track of tracks) {
+    if (isPartOnly(track.title)) continue;
+    const key = songKeyOf(track);
+    const group = versions.get(key);
+    if (group) group.push(track);
+    else versions.set(key, [track]);
+  }
+  const songs: Song[] = [];
+  for (const [key, group] of versions) {
+    const ranked = group.length > 1 ? [...group].sort((a, b) => versionRank(b, vibe.pickedFile(b.id)) - versionRank(a, vibe.pickedFile(a.id)) || a.id.localeCompare(b.id)) : group;
+    for (const track of ranked) {
+      const bpm = bpmOf(track);
+      const scored = scoreTrack(track, bpm, spec);
+      if (!scored) continue;
+      songs.push({ key, track, bpm, score: scored.score, yearUnknown: scored.yearUnknown });
+      break;
+    }
+  }
+  return songs;
 }
 
 /** A small, repeatable jitter for a track and seed, so near-equal tracks swap places between regenerations but never within one. */
@@ -158,33 +263,74 @@ function tieBreak(id: string, seed: number): number {
   return (h / 0xffffffff) * 0.08;
 }
 
-export function selectTracks(spec: CurationSpec, library: readonly Track[], bpmOf: (track: Track) => number | null, seed = 0): Selection {
-  const eligible = eligibleTracks(library, { explicitPolicy: spec.explicitPolicy ?? "any", allowHalloween: wantsHalloween(spec) });
-  const candidates: ScoredTrack[] = [];
-  for (const track of eligible.tracks) {
-    const bpm = bpmOf(track);
-    const scored = scoreTrack(track, bpm, spec);
-    if (scored) candidates.push({ track, score: scored.score, bpm, yearUnknown: scored.yearUnknown });
-  }
-  candidates.sort((a, b) => b.score + tieBreak(b.track.id, seed) - (a.score + tieBreak(a.track.id, seed)) || a.track.title.localeCompare(b.track.title));
-  const capped = candidates.slice(0, MAX_CANDIDATES);
+export function selectTracks(spec: CurationSpec, library: readonly Track[], bpmOf: (track: Track) => number | null, seed = 0, playlists: readonly PlaylistSignal[] = []): Selection {
+  const anchors = anchorTracks(spec, library, playlists);
+  // "Like Gangsta Xmas" wants its Christmas songs, whatever share of it is tagged as holiday music.
+  const holidayWanted = wantsHoliday(spec, anchors.tracks) || /christmas|xmas|holiday/i.test(spec.like ?? "");
+  const eligible = eligibleTracks(library, { explicitPolicy: spec.explicitPolicy ?? "any", allowHalloween: wantsHalloween(spec), allowHoliday: holidayWanted });
+  const vibe = buildVibeIndex(library, playlists);
+  const holiday = holidayWanted ? null : holidayKeys(library, playlists);
+  const songs = scoreSongs(eligible.tracks, spec, bpmOf, vibe).filter((s) => !holiday?.has(s.key));
+  const byScore = (a: Song, b: Song) => b.score + tieBreak(b.track.id, seed) - (a.score + tieBreak(a.track.id, seed)) || a.track.title.localeCompare(b.track.title);
   const targetSec = (spec.targetLengthMinutes ?? DEFAULT_TARGET_MINUTES) * 60;
+  const wantedSongs = Math.ceil(targetSec / TYPICAL_SONG_SEC);
+  const perArtist = Math.max(2, Math.ceil(wantedSongs / 8));
+
+  let ordered: Song[];
+  let own = new Set<string>();
+  if (anchors.tracks.length === 0) {
+    const picked = songs.map((s) => ({ ...s, score: s.score + CURATED_BONUS * vibe.curated(s.key) }));
+    const core = new Set([...picked].sort(byScore).slice(0, CORE_SIZE).map((s) => s.key));
+    const beside = vibe.neighbors(core);
+    ordered = spreadArtists(picked.map((s) => ({ ...s, score: s.score + BESIDE_BONUS * beside(s.key) })).sort(byScore), perArtist);
+  } else {
+    const isOwn = (s: Song) => creditsArtist(s.track, anchors.artists) || anchors.listKeys.has(s.key);
+    const wantsGenre = spec.genres.length > 0 || spec.subgenres.length > 0;
+    let mine = songs.filter(isOwn);
+    // "Sabrina Carpenter and some reggaeton": when nothing of theirs is that genre, the genre is for the other songs.
+    if (mine.length === 0 && wantsGenre) mine = scoreSongs(eligible.tracks, { ...spec, genres: [], subgenres: [] }, bpmOf, vibe).filter((s) => isOwn(s) && !holiday?.has(s.key));
+    const theirs = takeTurns(mine.map((s) => ({ ...s, score: s.score + vibe.curated(s.key) })).sort(byScore), anchors.artists);
+    own = new Set(theirs.map((s) => s.key));
+    let others: Song[] = [];
+    if (!spec.artistOnly) {
+      // The sound comes from every song of theirs, one version each, whatever else the request narrows.
+      const reference = [...new Map(anchors.tracks.map((t) => [songKeyOf(t), t])).values()];
+      const sound = soundOf(reference, bpmOf);
+      const beside = vibe.neighbors(new Set(reference.map(songKeyOf)));
+      const similar: Song[] = [];
+      for (const s of songs) {
+        if (isOwn(s)) continue;
+        // A genre the request names is what "similar" means there, however far from the artist's own sound.
+        const fit = similarity(s.track, s.bpm, sound, beside(s.key)) ?? (wantsGenre ? 0.2 : null);
+        // The mood, occasion or tempo asked for still counts among songs of the right sound (with none asked, every score is the same).
+        if (fit != null) similar.push({ ...s, score: fit + REQUEST_WEIGHT * (s.score - 0.5) + CURATED_BONUS * vibe.curated(s.key) });
+      }
+      others = spreadArtists(similar.sort(byScore), perArtist);
+    }
+    const share = spec.artists?.length ? ARTIST_SHARE : PLAYLIST_SHARE;
+    const quota = spec.artistOnly ? theirs.length : Math.max(3, Math.round(wantedSongs * share));
+    // Their share first, then the others until the length is filled, then more of theirs if the others run out.
+    ordered = [...theirs.slice(0, quota), ...others, ...theirs.slice(quota)];
+  }
+
+  const candidates: ScoredTrack[] = ordered.slice(0, MAX_CANDIDATES).map((s) => ({ track: s.track, score: s.score, bpm: s.bpm, yearUnknown: s.yearUnknown }));
   const chosen: ScoredTrack[] = [];
   let runtime = 0;
-  for (const c of capped) {
+  for (const c of candidates) {
     if (runtime >= targetSec) break;
     chosen.push(c);
     runtime += c.track.durationSec || 0;
   }
-  const availableSec = capped.reduce((s, c) => s + (c.track.durationSec || 0), 0);
+  const availableSec = candidates.reduce((s, c) => s + (c.track.durationSec || 0), 0);
   return {
     chosen,
-    candidates: capped,
+    candidates,
     eligible,
     targetSec,
     availableSec,
     unknownYear: chosen.filter((c) => c.yearUnknown).length,
     unknownRating: spec.explicitPolicy === "clean-only" ? chosen.filter((c) => explicitStatusOf(c.track) === "unknown").length : 0,
+    anchored: chosen.filter((c) => own.has(songKeyOf(c.track))).length,
   };
 }
 
@@ -209,7 +355,7 @@ const minutes = (sec: number) => Math.round(sec / 60);
  * Whether the library cannot fill the length asked for, and if so what to say. The message names how many tracks matched and
  * what relaxing each condition of the request would add, so the person can decide: it never suggests padding with other genres.
  */
-export function shortfallOf(spec: CurationSpec, library: readonly Track[], bpmOf: (track: Track) => number | null, selection: Selection): Shortfall | null {
+export function shortfallOf(spec: CurationSpec, library: readonly Track[], bpmOf: (track: Track) => number | null, selection: Selection, playlists: readonly PlaylistSignal[] = []): Shortfall | null {
   if (selection.availableSec >= selection.targetSec * SHORTFALL_RATIO) return null;
   const have = selection.candidates.length;
   const tries: { what: Relaxation["what"]; spec: CurationSpec; applies: boolean; label: string }[] = [
@@ -222,7 +368,7 @@ export function shortfallOf(spec: CurationSpec, library: readonly Track[], bpmOf
   const relaxations: Relaxation[] = [];
   for (const t of tries) {
     if (!t.applies) continue;
-    const gain = selectTracks(t.spec, library, bpmOf).candidates.length - have;
+    const gain = selectTracks(t.spec, library, bpmOf, 0, playlists).candidates.length - have;
     if (gain > 0) relaxations.push({ what: t.what, gain, text: `Relaxing ${t.label} would add ${gain} track${gain === 1 ? "" : "s"}.` });
   }
   relaxations.sort((a, b) => b.gain - a.gain);

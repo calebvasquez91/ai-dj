@@ -1,7 +1,7 @@
 /**
  * One curation request, start to finish, with every outside thing (the model, the database, Last.fm) passed in, so the
  * sequence is tested with fakes and the route only wires it to the real ones:
- *   read the request into a spec (the model, else the local reader) -> a clarifying question if it names nothing usable ->
+ *   pick out any artist or playlist it names -> read the rest into a spec (the model, else the local reader) -> a clarifying question if it names nothing usable ->
  *   select tracks locally -> plan the energy and order -> let the model refine the order and describe it (checked) ->
  *   if the library is short, suggest similar artists (metadata only).
  * The filtering, scoring and energy math never leave this machine; the model only reads the request and refines the order.
@@ -13,6 +13,7 @@ import type { DiscoverSuggestion } from "@/lib/curate/discover";
 import type { LibraryRow } from "@/lib/djLibrary";
 import { dedupeSongs, ownedSongKeys, suggestFromList, type ListSuggestion } from "@/lib/songList";
 import { parseRequestLocally, validateSpec, type CurationSpec, type SpecResult } from "@/lib/curate/spec";
+import { findMentions, type PlaylistSignal } from "@/lib/curate/mentions";
 import type { Track } from "@/types/music";
 
 export const MAX_REQUEST_CHARS = 500;
@@ -34,6 +35,8 @@ export interface CurateDeps {
   parseWithLlm: (text: string) => Promise<unknown | null>;
   loadLibrary: () => Promise<{ tracks: Track[]; bpmOf: (track: Track) => number | null; /** A track's trusted Camelot key (lib/songTempoKey.ts mixedTempoKey), for the order; absent: keys are ignored. */ camelotOf?: (track: Track) => string | null }>;
   loudnessOf: (trackIds: string[]) => Promise<Map<string, number | null>>;
+  /** The playlists that teach what goes together. Absent or failing: songs are picked from the request alone. */
+  loadPlaylists?: () => Promise<PlaylistSignal[]>;
   refine: (request: string, preview: CurationPreview) => Promise<unknown | null>;
   discover: (seeds: string[], libraryArtists: string[]) => Promise<DiscoverSuggestion[]>;
   /** The owner's song list, when this person may see suggestions from it (the route passes it for the admin only). Absent: no list suggestions. */
@@ -53,6 +56,17 @@ export async function runCuration(body: CurateRequestBody, deps: CurateDeps): Pr
   if (request.length > MAX_REQUEST_CHARS || answer.length > MAX_REQUEST_CHARS) return { kind: "error", status: 400, error: `Keep the request under ${MAX_REQUEST_CHARS} characters.` };
   const text = answer ? `${request}. ${answer}` : request;
 
+  // The library comes first: an artist can only be recognised against the names that are in it.
+  const loadPlaylists = async () => {
+    try {
+      return (await deps.loadPlaylists?.()) ?? [];
+    } catch (err) {
+      console.error("Create with DJ: playlists left out", err instanceof Error ? err.message : err);
+      return [];
+    }
+  };
+  const [{ tracks, bpmOf, camelotOf }, playlists] = await Promise.all([deps.loadLibrary(), loadPlaylists()]);
+
   let spec: CurationSpec;
   let notes: string[];
   let usedModelForSpec = false;
@@ -61,26 +75,31 @@ export async function runCuration(body: CurateRequestBody, deps: CurateDeps): Pr
     if (checked.clarification) return { kind: "clarification", question: checked.clarification, notes: checked.notes };
     ({ spec, notes } = checked);
   } else {
-    const raw = await deps.parseWithLlm(text);
-    const fromModel = raw != null ? validateSpec(raw) : null;
+    const { rest, ...named } = findMentions(text, tracks, playlists);
+    const found = { artists: named.artists, artistOnly: named.artistOnly, like: named.like ?? undefined };
+    // With nothing left but the names, there is nothing for the model to read.
+    const raw = rest ? await deps.parseWithLlm(rest) : null;
+    const fromModel = raw != null ? validateSpec({ ...(raw as object), ...found }) : null;
     let result: SpecResult;
     if (fromModel && !fromModel.clarification) {
       result = fromModel;
       usedModelForSpec = true;
     } else {
       // The model is off, failed or found nothing usable: the local reader gets a go before the person is asked anything.
-      const local = parseRequestLocally(text);
+      const read = parseRequestLocally(rest);
+      // Naming an artist or a playlist is enough on its own.
+      const local = named.artists.length > 0 || named.like ? validateSpec({ ...read.spec, ...found }) : read;
+      if (local !== read) local.notes.push(...read.notes);
       result = !local.clarification ? local : (fromModel ?? local);
     }
     if (result.clarification) return { kind: "clarification", question: result.clarification, notes: result.notes };
     ({ spec, notes } = result);
   }
 
-  const { tracks, bpmOf, camelotOf } = await deps.loadLibrary();
-  const selection = selectForCuration({ spec, library: tracks, bpmOf, seed });
+  const selection = selectForCuration({ spec, library: tracks, bpmOf, seed, playlists });
   const loudness = await deps.loudnessOf(selection.chosen.map((c) => c.track.id));
   const genreFlowWeight = GENRE_TRANSITIONS_ENABLED && body.genreFlow === true ? GENRE_FLOW_WEIGHT : 0;
-  const inputs = { spec, notes, library: tracks, bpmOf, camelotOf, loudnessOf: (id: string) => loudness.get(id) ?? null, seed, genreFlowWeight };
+  const inputs = { spec, notes, library: tracks, playlists, bpmOf, camelotOf, loudnessOf: (id: string) => loudness.get(id) ?? null, seed, genreFlowWeight };
   let preview = finishCuration(inputs, selection);
 
   let refined = false;
