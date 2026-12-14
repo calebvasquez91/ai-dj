@@ -5,6 +5,7 @@ import { AppDataLoader } from "@/components/AppDataLoader";
 import { GenreRunner } from "@/components/GenreRunner";
 import { TrackGenreSheetHost } from "@/components/TrackGenreSheet";
 import { CreateWithDjSheet } from "@/components/CreateWithDjSheet";
+import { UnsavedMixBar } from "@/components/UnsavedMixBar";
 import { StemAutopilot } from "@/components/StemAutopilot";
 import { VoiceMapLoader } from "@/components/VoiceMapLoader";
 import { STEM_FEATURES_ENABLED, VOCAL_MASHUP_ENABLED } from "@/lib/featureFlags";
@@ -66,6 +67,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {/* Docked here at the desktop width (a column of its own, collapsible); an overlay from the right below it. */}
         <QueuePanel />
       </div>
+      <UnsavedMixBar />
       <PlayerBar />
       <BottomNav />
       {QUE_ENABLED && <QueDock />}

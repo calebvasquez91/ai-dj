@@ -1,6 +1,7 @@
 /**
  * The app's side of "Create with DJ": whether the sheet is open, and the one call to the server that turns a request into a
- * previewed playlist. Nothing is saved until the person saves it (CreateWithDjSheet.tsx makes it a normal playlist).
+ * previewed playlist. Nothing is saved until the person saves it (CreateWithDjSheet.tsx makes it a normal playlist). One that is played without saving is kept
+ * here, in memory only, so it can still be saved while it plays (components/UnsavedMixBar.tsx); dismissing it or reloading the page removes it.
  */
 import { create } from "zustand";
 import type { CurationPreview } from "@/lib/curate/curate";
@@ -40,13 +41,23 @@ interface CurateUi {
   initialRequest: string;
   show: (initialRequest?: string) => void;
   close: () => void;
+  /** The playlist being played without having been saved, or null. */
+  draft: DraftPlaylist | null;
+  setDraft: (draft: DraftPlaylist | null) => void;
+}
+
+export interface DraftPlaylist {
+  title: string;
+  trackIds: string[];
 }
 
 export const useCurateUi = create<CurateUi>()((set) => ({
   open: false,
   initialRequest: "",
+  draft: null,
+  setDraft: (draft) => set({ draft }),
   show: (initialRequest = "") => set({ open: true, initialRequest }),
   close: () => set({ open: false }),
 }));
 
-export const EXAMPLE_REQUESTS = ["90s R&B for a workout, clean only", "late-night chill house for a dinner party", "an hour of upbeat country for a road trip", "trap bangers, 30 minutes"];
+export const EXAMPLE_REQUESTS = ["something like Sabrina Carpenter", "90s R&B for a workout, clean only", "late-night chill house for a dinner party", "an hour of upbeat country for a road trip", "trap bangers, 30 minutes"];

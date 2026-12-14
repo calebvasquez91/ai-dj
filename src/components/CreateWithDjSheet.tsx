@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { savePlaylistFromTracks } from "@/lib/savePlaylist";
 import { EXAMPLE_REQUESTS, requestCuration, useCurateUi, type CurateResult } from "@/lib/curateClient";
 import { formatTime, formatTotalDuration } from "@/lib/format";
+import { useStore } from "@/lib/store";
 import { CloseIcon } from "@/components/Icons";
 import { Chip, ChipRow, Sheet, Text } from "@/ui";
 
@@ -22,9 +23,9 @@ function EnergySparkline({ energies }: { energies: number[] }) {
 }
 
 /**
- * "Create with DJ": type what you want ("90s R&B for a workout, clean only"), see a preview built from your own library
+ * "Create with DJ": type what you want (an artist, "90s R&B for a workout, clean only"), see a preview built from your own library
  * (title, description, count, runtime, energy line, and any shortfall with Discover suggestions), remove tracks or
- * regenerate, then save it as a normal playlist. If the request names nothing usable the DJ asks one question.
+ * regenerate, then play it, save it as a normal playlist, or drop it. Nothing is saved unless asked. If the request names nothing usable the DJ asks one question.
  */
 export function CreateWithDjSheet() {
   const { open, initialRequest, close } = useCurateUi();
@@ -92,6 +93,26 @@ function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; c
     router.push(`/playlist?id=${id}`);
   }
 
+  /** Plays the songs as they are, saving nothing; the bar above the player offers to save them. */
+  function play() {
+    if (!result || tracks.length === 0) return;
+    const byId = new Map(useStore.getState().localLibrary.map((t) => [t.id, t]));
+    const queue = tracks.map((t) => byId.get(t.id)).filter((t) => t != null);
+    if (queue.length === 0) {
+      setError("Those songs aren't loaded yet. Try again in a moment.");
+      return;
+    }
+    useStore.getState().playPlaylist({ tracks: queue });
+    useCurateUi.getState().setDraft({ title: result.preview.title, trackIds: queue.map((t) => t.id) });
+    close();
+  }
+
+  /** Drops this preview only: a list that is already playing unsaved keeps its bar. */
+  function discard() {
+    setResult(null);
+    close();
+  }
+
   return (
       <div className="flex flex-col gap-4 p-4">
         <form
@@ -111,7 +132,7 @@ function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; c
             onChange={(e) => setRequest(e.target.value)}
             rows={2}
             maxLength={500}
-            placeholder="e.g. 90s R&B for a workout, clean only"
+            placeholder="e.g. something like Sabrina Carpenter, or 90s R&B for a workout"
             className="w-full resize-none rounded-lg bg-surface-raised px-3 py-2 text-sm text-foreground"
           />
           <ChipRow label="Example requests">
@@ -194,12 +215,19 @@ function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; c
               ))}
             </ol>
 
+            <Text variant="caption">Not saved yet. Play it now, save it, or leave it and it is removed.</Text>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn" onClick={() => void save()} disabled={saving || tracks.length === 0}>
-                {saving ? "Saving…" : "Save as playlist"}
+              <button type="button" className="btn" onClick={play} disabled={saving || tracks.length === 0}>
+                Play
+              </button>
+              <button type="button" className="btn-outline" onClick={() => void save()} disabled={saving || tracks.length === 0}>
+                {saving ? "Saving…" : "Save playlist"}
               </button>
               <button type="button" className="btn-outline" disabled={busy} onClick={() => void run({ spec: result.preview.spec, seed: Math.floor(Math.random() * 1_000_000) + 1, request: request.trim() })}>
                 Regenerate
+              </button>
+              <button type="button" className="btn-outline" disabled={saving} onClick={discard}>
+                Don&apos;t save
               </button>
             </div>
 

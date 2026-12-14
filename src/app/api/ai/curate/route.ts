@@ -20,6 +20,7 @@ import { mixedTempoKey } from "@/lib/songTempoKey";
 import { songListLoaderFor } from "@/lib/songListAccess";
 import { loadSongListRows } from "@/lib/songListStore";
 import { meanEnergy } from "@/lib/track-sequencing";
+import { parseAdminIds } from "@/lib/feedbackAdmin";
 import type { Track } from "@/types/music";
 
 export const maxDuration = 60;
@@ -48,6 +49,13 @@ async function handlePOST(request: Request) {
       const mixed = new Map(rows.map((r) => [r.id, mixedTempoKey(r)]));
       const tracks: Track[] = rows.map((r) => ({ ...toTrackSummary(r, marks.get(r.id)), ...(genres.get(r.id) ?? {}) }));
       return { tracks, bpmOf: (t) => mixed.get(t.id)?.bpm ?? null, camelotOf: (t) => mixed.get(t.id)?.camelot ?? null };
+    },
+
+    // What goes together is learned from the asker's own playlists and the admin's (the house DJ); nobody else's are read.
+    loadPlaylists: async () => {
+      const admins = parseAdminIds(process.env.ADMIN_USER_IDS?.trim() ? process.env.ADMIN_USER_IDS : process.env.FEEDBACK_ADMIN_USER_IDS);
+      const rows = await prisma.playlist.findMany({ where: { userId: { in: [userId, ...admins] } }, select: { name: true, tracks: { select: { trackId: true } } } });
+      return rows.map((p) => ({ name: p.name, trackIds: p.tracks.map((t) => t.trackId) }));
     },
 
     // The waveform is the heavy column, so it is read only for the tracks that were chosen.
