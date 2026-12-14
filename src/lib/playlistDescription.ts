@@ -57,7 +57,7 @@ function artistPhrase(songs: readonly Track[]): string {
 
 function tempoPhrase(songs: readonly Track[], bpmOf: (track: Track) => number | null): string | null {
   const tempos = songs
-    .map((t) => feelTempo(bpmOf(t), t))
+    .map((t) => bpmOf(t))
     .filter((bpm): bpm is number => bpm != null && bpm > 0)
     // A count that fast is a half-time song to the ear.
     .map((bpm) => (bpm >= 150 ? bpm / 2 : bpm))
@@ -87,19 +87,31 @@ function eraPhrase(songs: readonly Track[]): string | null {
   return from === to ? `mostly from the ${from}s` : `with songs from the ${from}s to the ${to}s`;
 }
 
+/** One entry per song, the version that knows the most about it: a tagged original must not give way to an untagged edit of it. */
+function onePerSong(tracks: readonly Track[], bpmOf: (track: Track) => number | null): Track[] {
+  const known = (t: Track) => (genresOfTrack(t).length > 0 ? 4 : 0) + (t.year != null ? 2 : 0) + (bpmOf(t) != null ? 1 : 0);
+  const songs = new Map<string, Track>();
+  for (const track of tracks) {
+    const key = songKeyOf(track);
+    const kept = songs.get(key);
+    if (!kept || known(track) > known(kept)) songs.set(key, track);
+  }
+  return [...songs.values()];
+}
+
 /** A song's tempo, only when it can be quoted: set by hand, on the file's tag, or measured with confidence. A weak measurement is often a placeholder 120. */
 export function describedTempo(track: Track, reading?: TempoReadingLike & { measured?: TempoReadingLike }): number | null {
   const measured = reading?.measured ?? reading;
-  const chosen = chooseTempo(measured ?? null, track);
-  if (chosen) return chosen.bpm;
-  return measured && !measured.fallback && measured.bpmConfidence >= MIN_TEMPO_CONFIDENCE_FOR_TRUST ? measured.bpm : null;
+  const trusted = measured && !measured.fallback && measured.bpmConfidence >= MIN_TEMPO_CONFIDENCE_FOR_TRUST ? measured.bpm : null;
+  // A slow number only the tag says may be a fast song counted at half speed; the measurement, when it agrees, settles it.
+  return feelTempo(chooseTempo(measured ?? null, track)?.bpm ?? trusted, track, measured);
 }
 
 /** Two sentences about a playlist. `bpmOf` is a song's tempo (describedTempo), or null. */
 export function describePlaylist(tracks: readonly Track[], bpmOf: (track: Track) => number | null, theme?: string): string {
   if (tracks.length === 0) return EMPTY_DESCRIPTION;
   // One entry per song: five edits of one hit should not make its artist the headline.
-  const songs = [...new Map(tracks.map((t) => [songKeyOf(t), t])).values()];
+  const songs = onePerSong(tracks, bpmOf);
   const most = (is: (t: Track) => boolean) => songs.filter(is).length > songs.length / 2;
   const occasion = theme === "spooky" || most(isHalloweenTrack) ? "Halloween" : most(isHolidayTrack) ? "holiday" : null;
 
@@ -110,6 +122,6 @@ export function describePlaylist(tracks: readonly Track[], bpmOf: (track: Track)
 
   const tempo = tempoPhrase(songs, bpmOf);
   const era = eraPhrase(songs);
-  const second = tempo ? `${tempo}${era ? `, ${era}` : ""}.` : era ? `The songs are ${era.replace(/^with songs /, "")}.` : `${songs.length === 1 ? "There is one song" : `There are ${songs.length} songs`} to play through.`;
+  const second = tempo ? `${tempo}${era ? `, ${era}` : ""}.` : era ? `The songs are ${era.replace(/^with songs /, "")}.` : `${tracks.length === 1 ? "There is one song" : `There are ${tracks.length} songs`} to play through.`;
   return `${first} ${second}`;
 }

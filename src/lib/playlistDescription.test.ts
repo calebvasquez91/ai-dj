@@ -44,6 +44,23 @@ describe("describePlaylist", () => {
     expect(describedTempo({ ...plain, fileTags: { bpm: 96 } }, { bpm: 120, bpmConfidence: 0.1, fallback: false })).toBe(96);
   });
 
+  it("counts the songs as listed, however many are versions of one", () => {
+    const versions = ["(Clean)", "(Dirty)", "(Remix)"].map((v) => song("Drake", `Hit ${v}`, null));
+    expect(describePlaylist(versions, at(null))).toContain("There are 3 songs to play through.");
+  });
+
+  it("keeps a slow tempo that the measurement confirms", () => {
+    const tagged = { ...song("A", "x"), fileTags: { bpm: 75 } };
+    expect(describedTempo(tagged, { bpm: 75, bpmConfidence: 0.9, fallback: false })).toBe(75);
+    expect(describedTempo(tagged)).toBeNull();
+    expect(describePlaylist([tagged], (t) => describedTempo(t, { bpm: 75, bpmConfidence: 0.9, fallback: false }))).toContain("laid-back, around 75 BPM");
+  });
+
+  it("uses the version of a song that is tagged, whichever comes last", () => {
+    const tracks = [song("Drake", "Hit", "Hip-Hop", 2021), song("Drake", "Hit (DJ Edit)", null)];
+    expect(describePlaylist(tracks, at(null))).toBe("Mostly Hip-Hop, with Drake. The songs are mostly from the 2020s.");
+  });
+
   it("does not print a title that sits in the artist field", () => {
     expect(describePlaylist([song("Heads Will Roll (A-Trak Remix)", "x"), song("Rema", "y")], at(null))).not.toContain("Heads");
   });
