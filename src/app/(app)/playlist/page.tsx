@@ -1,9 +1,10 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useStore } from "@/lib/store";
 import { formatTime, formatTotalDuration } from "@/lib/format";
+import { describePlaylist, describedTempo } from "@/lib/playlistDescription";
 import { ConfirmSheet, IconButton, Text } from "@/ui";
 import { PlaylistCover } from "@/components/PlaylistCover";
 import { PlaylistImageControl } from "@/components/PlaylistImageControl";
@@ -96,6 +97,14 @@ function PlaylistContent() {
   const currentTrack = useStore((s) => s.currentTrack);
   const setTrackPlayPreference = useStore((s) => s.setTrackPlayPreference);
   const analyzingTrackIds = useStore((s) => s.analyzingTrackIds);
+  const trackAnalysis = useStore((s) => s.trackAnalysis);
+  // A playlist's tracks do not carry genres or years; the genre store has them for every classified track.
+  const genreFields = useGenreClient((s) => s.fields);
+  const description = useMemo(() => {
+    if (!playlist) return "";
+    const songs = playlist.tracks.map((t) => ({ ...t, ...genreFields[t.id] }));
+    return describePlaylist(songs, (t) => describedTempo(t, trackAnalysis[t.id]), playlist.theme);
+  }, [playlist, trackAnalysis, genreFields]);
   // The do-not-play mark is the admin's alone now; everyone else no longer sees it.
   const isAdmin = useIsAdmin();
   // The name as it is being typed (null when it is not being edited): it is only saved once the change is confirmed.
@@ -133,6 +142,7 @@ function PlaylistContent() {
               else setPending({ kind: "rename", from: playlist.name, to: next });
             }}
           />
+          <Text variant="secondary">{description}</Text>
           {!playlist.theme && <PlaylistImageControl playlist={playlist} />}
           {!playlist.theme && <PlaylistHolidayControl playlist={playlist} />}
           <Text variant="secondary">

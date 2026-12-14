@@ -189,6 +189,15 @@ export default function Home() {
             <section aria-label="Quick access" className="grid grid-cols-2 gap-2 desktop:grid-cols-4">
               <Tile
                 cover={
+                  <span className="flex h-full w-full items-center justify-center bg-surface-hover text-accent-purple">
+                    <SparklesIcon size={22} />
+                  </span>
+                }
+                title="Create with DJ"
+                onClick={() => useCurateUi.getState().show()}
+              />
+              <Tile
+                cover={
                   <span className="flex h-full w-full items-center justify-center bg-surface-hover text-accent">
                     <ShuffleIcon size={22} />
                   </span>
@@ -196,15 +205,6 @@ export default function Home() {
                 title="Shuffle Play"
                 onClick={canShuffle ? () => startShuffle(localLibrary) : undefined}
                 className={canShuffle ? undefined : "pointer-events-none opacity-50"}
-              />
-              <Tile
-                cover={
-                  <span className="flex h-full w-full items-center justify-center bg-surface-hover text-accent-purple">
-                    <SparklesIcon size={22} />
-                  </span>
-                }
-                title="Create with DJ"
-                onClick={() => useCurateUi.getState().show()}
               />
               {likedCount > 0 && (
                 <Tile
