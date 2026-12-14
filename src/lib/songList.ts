@@ -143,11 +143,13 @@ export function suggestFromList({ spec, songs, owned, arc, seed = 0, limit = MAX
   if (!hasConstraint(spec)) return [];
   // A request for named artists suggests only their songs from the list.
   const artists = new Set((spec.artists ?? []).map(aliasKey));
+  const banned = new Set((spec.excludeArtists ?? []).map(aliasKey));
   const energyTarget = moodEnergyTarget(spec.moods);
   const scored: { song: ListSong; score: number }[] = [];
   for (const song of songs) {
     if (owned.has(song.key)) continue;
     if (artists.size > 0 && !splitArtists(song.artist).some((a) => artists.has(aliasKey(a)))) continue;
+    if (banned.size > 0 && splitArtists(song.artist).some((a) => banned.has(aliasKey(a)))) continue;
     if (spec.explicitPolicy === "clean-only" && song.explicit === true) continue;
     const result = scoreTrack(asTrack(song), song.bpm, spec, { useEnergy: false });
     if (!result || result.score < MIN_MATCH_SCORE) continue;

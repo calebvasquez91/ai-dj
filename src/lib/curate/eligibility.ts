@@ -23,15 +23,40 @@ export function explicitStatusOf(track: Pick<Track, "tags" | "explicit"> & { tit
   if (tags.includes("explicit")) return "explicit";
   if (tags.includes("clean")) return "clean";
   if (track.explicit) return track.explicit;
-  const label = track.title?.match(/\([^)]*\b(dirty|explicit|clean)\b[^)]*\)/i)?.[1].toLowerCase();
-  return label ? (label === "clean" ? "clean" : "explicit") : "unknown";
+  const labels = ratingLabels(track.title ?? "");
+  if (labels.length === 0) return "unknown";
+  return labels.every((l) => l === "clean") ? "clean" : "explicit";
 }
+
+/** "Clean", "Dirty" or "Explicit" used as a version label inside brackets: "(Clean)", "(Quick Hit Dirty)", "(Clean Short Edit)", not "(Clean Bandit Remix)". */
+function ratingLabels(title: string): string[] {
+  const label = /\b(dirty|explicit|clean)\b(?=[\s-]*(?:[)\]]|(?:short|radio|extended|a ?cap{1,2}ella|re-?work|edit|version|intro|outro|mix)\b))/gi;
+  return [...title.matchAll(label)].filter((m) => /[([][^)\]]*$/.test(title.slice(0, m.index))).map((m) => m[1].toLowerCase());
+}
+
+const HOLIDAY_TITLE = /\b(christmas(time)?|xmas|jingle|mistletoe|sleigh|snowman|navidad|big santa|santa (claus|baby|tell)|reindeer|rudolph|grinch|frosty the|holly jolly|drummer boy|winter wonderland|let it snow|joy to the world|deck the halls|silent night)\b/i;
+/** Bracketed labels that say a file is somebody's edit of a song, and ones that only say which version it is. */
+const EDIT_LABEL = /\b(edit|remix|rmx|re-?work|re-?drum|re-?fix|mash-?up|blend|transition|flip|bootleg|boot|slam|tool|break|starter|acapella|mix|hype|loop|segue|dj)\b/i;
+const VERSION_LABEL = /\b(clean|dirty|explicit|quick hit|intro|outro|short|extended|radio)\b/i;
 
 /** A Christmas or other holiday song (Halloween has its own rule), by genre or by a title that leaves no doubt. */
 export function isHolidayTrack(track: Pick<Track, "title" | "genreTags" | "genre" | "subgenres">): boolean {
-  if (/\b(christmas|xmas|jingle|mistletoe|sleigh|snowman|navidad|big santa|santa (claus|baby|tell)|reindeer|rudolph|grinch|frosty the|holly jolly|drummer boy|winter wonderland|let it snow|joy to the world|deck the halls|silent night)\b/i.test(track.title)) return true;
+  if (HOLIDAY_TITLE.test(track.title)) return true;
   const genre = genresOfTrack(track)[0];
   return genre?.genre === "Holiday" && !genre.subgenres.some((s) => s.subgenre === "Halloween");
+}
+
+/**
+ * Whether this file shows that the SONG is a holiday song, so that its other versions are left out too. A Christmas edit or mashup of an ordinary hit says nothing
+ * about the hit: only the song's own title counts (brackets that label an edit or version aside), or, for a file that nobody re-worked, its genre or its place in a
+ * holiday playlist (`listed`).
+ */
+export function marksSongAsHoliday(track: Pick<Track, "title" | "artist" | "genreTags" | "genre" | "subgenres">, listed: boolean): boolean {
+  if (/\svs\.?\s/i.test(track.title) || /\svs\.?\s/i.test(track.artist)) return false;
+  const groups: string[] = track.title.match(/\([^()]*\)|\[[^\]]*\]/g) ?? [];
+  const own = groups.filter((g) => EDIT_LABEL.test(g) || VERSION_LABEL.test(g)).reduce((title, g) => title.replace(g, " "), track.title);
+  if (HOLIDAY_TITLE.test(own)) return true;
+  return !groups.some((g) => EDIT_LABEL.test(g)) && (listed || isHolidayTrack(track));
 }
 
 /** Halloween music: tagged for Spooky Music, or Holiday > Halloween by genre. */

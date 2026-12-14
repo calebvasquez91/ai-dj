@@ -27,15 +27,25 @@ export function creditsArtist(track: Pick<Track, "artist">, artists: ReadonlySet
 /** One key for every version of a song: the title without its edit labels and mashup partner, with its first artist. */
 export function songKeyOf(track: Pick<Track, "title" | "artist">): string {
   const artist = artistKeyOf(track);
+  // The keys below keep only Latin letters, which would make every title in another script the same song.
+  const bare = track.title.replace(/\(.*?\)|\[.*?\]/g, " ");
+  if (/[^\p{Script=Latin}\P{L}]/u.test(bare)) return `${bare.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()}|${artist}`;
   // With nobody credited the file name is often "Artist - Title", so the dash tail is the song and must stay.
-  if (!artist) return `|${aliasKey(track.title.replace(/\(.*?\)|\[.*?\]/g, " "))}`;
+  if (!artist) return `|${aliasKey(bare)}`;
   const title = titleKey(track.title.replace(/\s+vs\.?\s+.*$/i, ""));
   return `${title || aliasKey(track.title)}|${artist}`;
 }
 
 /** Only the vocal or only the backing: never a playlist pick. An "acapella in/out/starter" edit is the whole song and is fine. */
 export function isPartOnly(title: string): boolean {
-  return /\binstrumental\b/i.test(title) || /\(\s*(?:clean\s+|dirty\s+)?a ?cap{1,2}ella\s*\)/i.test(title);
+  // "Instrumental Intro" is an edit of the whole song.
+  if (/\binstrumental\b(?![\s-]*(?:intro|outro|in|out|break|starter)\b)/i.test(title)) return true;
+  return (title.match(/[([][^()[\]]*[)\]]/g) ?? []).some((group) => {
+    if (!/\ba ?cap{1,2}ella\b/i.test(group)) return false;
+    if (/\b(loop|tool)\b/i.test(group)) return true;
+    // Nothing but the word and the version ("(Acapella Dirty)") is the bare vocal.
+    return !/[a-z0-9]/i.test(group.replace(/\b(?:a ?cap{1,2}ella|clean|dirty|explicit|quick hit|short|extended|studio|diy)\b/gi, ""));
+  });
 }
 
 /** How good a version of a song is to play, higher first: the one a DJ already put in a playlist, then the plainest. */
@@ -43,7 +53,7 @@ export function versionRank(track: Pick<Track, "title">, pickedWeight: number): 
   const title = track.title.toLowerCase();
   let rank = pickedWeight * 10;
   if (/\b(sped up|speed up|slowed|nightcore)\b/.test(title)) rank -= 3;
-  if (/\b(remix|rmx|re-?work|bootleg|mashup|blend|edit\)|vs\.?)\b/.test(title)) rank -= 2;
+  if (/\b(remix|rmx|re-?work|bootleg|mashup|blend|vs\.?)\b/.test(title)) rank -= 2;
   if (/\bclean\b/.test(title)) rank += 0.5;
   return rank - title.length / 1000;
 }

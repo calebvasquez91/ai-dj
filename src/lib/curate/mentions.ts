@@ -20,6 +20,8 @@ export interface Mentions {
   artists: string[];
   /** The person asked for the named artists and nobody else ("only Drake"). */
   artistOnly: boolean;
+  /** Artists the request asks to leave out ("without Drake"). */
+  excluded: string[];
   /** A playlist named as the model for the new one. */
   like: string | null;
   /** The request without the names. */
@@ -47,6 +49,13 @@ const ORDINARY = new Set(
 const CUE = new Set(["by", "from", "featuring", "feat", "ft", "artist"]);
 /** After "like", an ordinary word is a name only when the sentence ends there or goes on as a name would ("like Future songs"), so "like smooth R&B" stays a genre. */
 const AFTER_NAME = new Set(["songs", "music", "tracks", "and", "type", "vibes", "style"]);
+
+/** Words that turn a name into one to leave out ("without Drake", "no more Drake"). */
+const NEGATOR = new Set(["without", "no", "not", "except", "excluding", "exclude", "minus", "skip", "avoid", "never", "dont", "none", "nothing"]);
+/** Words that can sit between a negator and the name it leaves out ("no more songs by Drake", "don't play Drake"). */
+const BETWEEN = new Set(["any", "more", "the", "of", "songs", "song", "tracks", "music", "stuff", "by", "from", "featuring", "feat", "ft", "artist", "want", "play", "include", "add", "put", "use", "hear"]);
+/** What can follow "Drake only" and still leave "only" about Drake; in "Drake, only clean songs" it is about something else. */
+const ONLY_TAIL = new Set(["songs", "song", "tracks", "track", "music", "stuff", "please", "for", "playlist", "mix"]);
 
 interface Token {
   key: string;
@@ -103,6 +112,48 @@ function playlistKeys(name: string): string[] {
   return [...new Set(parts.map((p) => aliasKey(p)).filter(Boolean))];
 }
 
+/** Whether a name is made of nothing but genre, era, mood, occasion and everyday words, each possibly several words long ("r and b"). */
+function styleOnly(keys: readonly string[]): boolean {
+  if (keys.length === 0) return true;
+  for (let n = keys.length; n >= 1; n--) {
+    const head = keys.slice(0, n).join(" ");
+    const known = isStyleWord(head) || (n === 1 && (ORDINARY.has(head) || /^\d+s?$/.test(head)));
+    if (known && styleOnly(keys.slice(n))) return true;
+  }
+  return false;
+}
+
+/** Whether the words at tokens[i..i+size) are asked for as a playlist, rather than happening to spell one ("80s R&B for a wedding"). */
+function askedForAsList(tokens: readonly Token[], i: number, size: number): boolean {
+  if (i === 0 && size === tokens.length) return true;
+  const before = tokens[i - 1]?.key;
+  const before2 = tokens[i - 2]?.key ?? "";
+  const after = tokens[i + size]?.key;
+  if (before === "like" || before === "as" || before === "from" || before === "off") return true;
+  if (before === "my") return before2 === "like" || after === "playlist" || after === "list";
+  if (before === "playlist") return before2 === "the" || before2 === "my";
+  if (before === "to") return before2 === "similar" || before2 === "close";
+  if (before === "on") return before2 === "based";
+  return before === "of" && ["vibe", "vibes", "feel", "sound"].includes(before2);
+}
+
+/** Where the words that leave out the name at tokens[i] begin, or null when none do. A comma or full stop ends their reach. */
+function negationStart(tokens: readonly Token[], i: number, endsClause: (at: number) => boolean): number | null {
+  let j = i - 1;
+  while (j >= 0 && !endsClause(j) && BETWEEN.has(tokens[j].key)) j--;
+  if (j < 0 || endsClause(j)) return null;
+  const word = tokens[j].key;
+  const before = tokens[j - 1]?.key ?? "";
+  if (NEGATOR.has(word)) return j;
+  // "instead of Drake" leaves Drake out; "instead play Drake" asks for Drake.
+  if (word === "instead" && tokens[j + 1]?.key === "of") return j;
+  if (word === "t" && ["don", "doesn", "isn", "can", "won"].includes(before)) return j - 1;
+  if (word === "but" && ["anything", "everything", "anyone", "anybody", "everyone", "everybody", "all"].includes(before)) return j - 1;
+  if (word === "than" && (before === "other" || before === "rather")) return j - 1;
+  if (word === "for" && before === "except") return j - 1;
+  return null;
+}
+
 export function findMentions(request: string, library: readonly Track[], playlists: readonly PlaylistSignal[] = []): Mentions {
   const words = request.split(/\s+/).filter(Boolean);
   const tokens = tokensOf(words);
@@ -122,6 +173,8 @@ export function findMentions(request: string, library: readonly Track[], playlis
       if (!name || isStyleWord(phrase)) continue;
       // A one-word playlist name is too easy to say by accident: it needs "my ... playlist".
       if (size === 1 && !(tokens[i - 1]?.key === "my" && tokens[i + 1]?.key === "playlist")) continue;
+      // A name made only of genre, era, mood and occasion words ("80s R&B", "Reggaeton Party") is a request, unless it is asked for as a playlist.
+      if (styleOnly(tokens.slice(i, i + size).map((t) => t.key)) && !askedForAsList(tokens, i, size)) continue;
       like = name;
       take(i, size);
       break;
@@ -129,26 +182,61 @@ export function findMentions(request: string, library: readonly Track[], playlis
   }
 
   const index = artistIndex(library);
-  const artists: string[] = [];
-  let artistOnly = false;
+  const matches: { start: number; size: number; display: string }[] = [];
   for (let size = LONGEST_NAME; size >= 1; size--) {
     for (let i = 0; i + size <= tokens.length; i++) {
-      if (artists.length >= MAX_NAMED_ARTISTS) break;
+      if (matches.length >= MAX_NAMED_ARTISTS * 2) break;
       if (!free(i, size)) continue;
       const phrase = phraseAt(i, size);
       const entry = fuller(phrase, index.get(phrase), index);
       if (!entry) continue;
       if (size === 1 && (phrase.length < 3 || /^\d+s?$/.test(phrase))) continue;
       const ordinary = isStyleWord(phrase) || phrase.split(" ").every((w) => ORDINARY.has(w));
-      if (ordinary && !cuedAsName(tokens, i, size)) continue;
+      // "Drake or Future", "without Drake and Future": the last of a list of names is a name too.
+      const joiner = tokens[i - 1]?.key;
+      const joined = joiner === "or" || joiner === "nor" || (joiner === "and" && tokens.slice(0, i).some((t) => NEGATOR.has(t.key)));
+      const alternative = !isStyleWord(phrase) && joined && taken[i - 2] === true && tokens[i + size] == null;
+      if (ordinary && !cuedAsName(tokens, i, size) && !alternative) continue;
       take(i, size);
-      if (!artists.includes(entry.display)) artists.push(entry.display);
-      const before = tokens[i - 1]?.key;
-      const after = tokens[i + size]?.key;
-      if (before === "only" || before === "just" || (after === "only" && before !== "clean")) artistOnly = true;
+      matches.push({ start: i, size, display: entry.display });
     }
   }
 
+  // Read in the order they were said, so "no Drake or Future" leaves both out.
+  matches.sort((a, b) => a.start - b.start);
+  const wordOf = (at: number) => words[tokens[at].word];
+  const endsClause = (at: number) => /[,.;!?]$/.test(wordOf(at));
+  const artists: string[] = [];
+  const excluded: string[] = [];
+  let artistOnly = false;
+  let leftOutUpTo: number | null = null;
+  for (const { start, size, display } of matches) {
+    const end = start + size;
+    const before = tokens[start - 1]?.key;
+    const before2 = tokens[start - 2]?.key;
+    const gap = leftOutUpTo == null ? -1 : start - leftOutUpTo;
+    const listed = (gap === 1 && (before === "or" || before === "and" || before === "nor")) || (gap === 0 && wordOf(start - 1).endsWith(","));
+    const from = listed ? start - gap : negationStart(tokens, start, endsClause);
+    if (from != null) {
+      taken.fill(true, from, start);
+      if (!excluded.includes(display)) excluded.push(display);
+      leftOutUpTo = end;
+      continue;
+    }
+    leftOutUpTo = null;
+    if (!artists.includes(display)) artists.push(display);
+    const leading = (before === "only" || before === "just") && before2 !== "not" && before2 !== "t";
+    const nothingBut = before === "but" && before2 === "nothing";
+    const trailing = tokens[end]?.key === "only" && !endsClause(end - 1) && (endsClause(end) || tokens[end + 1] == null || ONLY_TAIL.has(tokens[end + 1].key));
+    if (leading || nothingBut || trailing) artistOnly = true;
+  }
+
   const used = new Set(tokens.filter((_, i) => taken[i]).map((t) => t.word));
-  return { artists, artistOnly, like, rest: words.filter((_, i) => !used.has(i)).join(" ") };
+  return {
+    artists: artists.filter((a) => !excluded.includes(a)).slice(0, MAX_NAMED_ARTISTS),
+    artistOnly,
+    excluded: excluded.slice(0, MAX_NAMED_ARTISTS),
+    like,
+    rest: words.filter((_, i) => !used.has(i)).join(" "),
+  };
 }

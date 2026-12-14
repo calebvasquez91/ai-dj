@@ -13,13 +13,15 @@ export function UnsavedMixBar() {
   if (!draft) return null;
 
   async function save() {
-    if (!draft) return;
+    const saved = draft;
+    if (!saved) return;
     setSaving(true);
-    const id = await savePlaylistFromTracks(draft.title, draft.trackIds);
+    const id = await savePlaylistFromTracks(saved.title, saved.trackIds);
     setSaving(false);
     // A failure leaves the bar up, to try again; the store has already said why.
     if (!id) return;
-    useCurateUi.getState().setDraft(null);
+    // Another list may have been played while this one was saving; its bar stays.
+    if (useCurateUi.getState().draft === saved) useCurateUi.getState().setDraft(null);
     router.push(`/playlist?id=${id}`);
   }
 

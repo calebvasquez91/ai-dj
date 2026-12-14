@@ -60,6 +60,6 @@ describe("findMentions", () => {
   });
 
   it("finds nothing in a request that names nobody", () => {
-    expect(find("90s r&b for a workout")).toEqual({ artists: [], artistOnly: false, like: null, rest: "90s r&b for a workout" });
+    expect(find("90s r&b for a workout")).toEqual({ artists: [], artistOnly: false, excluded: [], like: null, rest: "90s r&b for a workout" });
   });
 });

@@ -19,7 +19,7 @@ import { aliasKey } from "@/lib/genres";
 import { artistKeyOf, buildVibeIndex, creditsArtist, isPartOnly, similarity, songKeyOf, soundOf, versionRank, type VibeIndex } from "@/lib/curate/vibe";
 import type { PlaylistSignal } from "@/lib/curate/mentions";
 import { feelTempo } from "@/lib/songTempoKey";
-import { eligibleTracks, explicitStatusOf, isHolidayTrack, type EligibleResult } from "@/lib/curate/eligibility";
+import { eligibleTracks, explicitStatusOf, isHolidayTrack, marksSongAsHoliday, type EligibleResult } from "@/lib/curate/eligibility";
 import { DEFAULT_TARGET_MINUTES, type CurationSpec } from "@/lib/curate/spec";
 import { PROFILES, type EventProfile } from "@/lib/curate/profiles";
 import { moodEnergyTarget, proxyEnergy } from "@/lib/curate/moodEnergy";
@@ -180,16 +180,19 @@ export function wantsHoliday(spec: CurationSpec, anchors: readonly Track[] = [])
 /** Playlists that hold only holiday music, by name. "Office Holiday Party" mixes in ordinary hits, so "holiday" alone is not enough. */
 const HOLIDAY_PLAYLIST = /christmas|xmas|holiday pack/i;
 
-/** Songs that are holiday music because a holiday playlist or any version of them says so. */
-function holidayKeys(library: readonly Track[], playlists: readonly PlaylistSignal[]): ReadonlySet<string> {
-  const listed = new Set(playlists.filter((p) => HOLIDAY_PLAYLIST.test(p.name)).flatMap((p) => p.trackIds));
-  return new Set(library.filter((t) => listed.has(t.id) || isHolidayTrack(t)).map(songKeyOf));
+/** What to leave out of a request that is not about the holidays: the files in holiday playlists, and every version of a song that is itself a holiday song. */
+function holidayMusic(library: readonly Track[], playlists: readonly PlaylistSignal[]): { files: ReadonlySet<string>; songs: ReadonlySet<string> } {
+  const files = new Set(playlists.filter((p) => HOLIDAY_PLAYLIST.test(p.name)).flatMap((p) => p.trackIds));
+  const songs = new Set(library.filter((t) => marksSongAsHoliday(t, files.has(t.id))).map(songKeyOf));
+  return { files, songs };
 }
 
 /** One from each named artist in turn, so the first one named does not take every place. */
 function takeTurns(songs: readonly Song[], artists: ReadonlySet<string>): Song[] {
   if (artists.size < 2) return [...songs];
   const queues = [...artists].map((a) => songs.filter((s) => creditsArtist(s.track, new Set([a]))));
+  // With a playlist named as well, its songs by anyone else take a turn too.
+  queues.push(songs.filter((s) => !creditsArtist(s.track, artists)));
   const out: Song[] = [];
   const seen = new Set<string>();
   for (let i = 0; queues.some((q) => i < q.length); i++) {
@@ -269,8 +272,11 @@ export function selectTracks(spec: CurationSpec, library: readonly Track[], bpmO
   const holidayWanted = wantsHoliday(spec, anchors.tracks) || /christmas|xmas|holiday/i.test(spec.like ?? "");
   const eligible = eligibleTracks(library, { explicitPolicy: spec.explicitPolicy ?? "any", allowHalloween: wantsHalloween(spec), allowHoliday: holidayWanted });
   const vibe = buildVibeIndex(library, playlists);
-  const holiday = holidayWanted ? null : holidayKeys(library, playlists);
-  const songs = scoreSongs(eligible.tracks, spec, bpmOf, vibe).filter((s) => !holiday?.has(s.key));
+  const holiday = holidayWanted ? null : holidayMusic(library, playlists);
+  const banned = new Set((spec.excludeArtists ?? []).map(aliasKey));
+  // Left out before a version is chosen, so a song whose Christmas edit is excluded is still offered in its ordinary one.
+  const usable = eligible.tracks.filter((t) => !creditsArtist(t, banned) && !holiday?.files.has(t.id) && !holiday?.songs.has(songKeyOf(t)));
+  const songs = scoreSongs(usable, spec, bpmOf, vibe);
   const byScore = (a: Song, b: Song) => b.score + tieBreak(b.track.id, seed) - (a.score + tieBreak(a.track.id, seed)) || a.track.title.localeCompare(b.track.title);
   const targetSec = (spec.targetLengthMinutes ?? DEFAULT_TARGET_MINUTES) * 60;
   const wantedSongs = Math.ceil(targetSec / TYPICAL_SONG_SEC);
@@ -288,13 +294,13 @@ export function selectTracks(spec: CurationSpec, library: readonly Track[], bpmO
     const wantsGenre = spec.genres.length > 0 || spec.subgenres.length > 0;
     let mine = songs.filter(isOwn);
     // "Sabrina Carpenter and some reggaeton": when nothing of theirs is that genre, the genre is for the other songs.
-    if (mine.length === 0 && wantsGenre) mine = scoreSongs(eligible.tracks, { ...spec, genres: [], subgenres: [] }, bpmOf, vibe).filter((s) => isOwn(s) && !holiday?.has(s.key));
+    if (mine.length === 0 && wantsGenre) mine = scoreSongs(usable, { ...spec, genres: [], subgenres: [] }, bpmOf, vibe).filter(isOwn);
     const theirs = takeTurns(mine.map((s) => ({ ...s, score: s.score + vibe.curated(s.key) })).sort(byScore), anchors.artists);
     own = new Set(theirs.map((s) => s.key));
     let others: Song[] = [];
     if (!spec.artistOnly) {
       // The sound comes from every song of theirs, one version each, whatever else the request narrows.
-      const reference = [...new Map(anchors.tracks.map((t) => [songKeyOf(t), t])).values()];
+      const reference = [...new Map(anchors.tracks.filter((t) => !creditsArtist(t, banned)).map((t) => [songKeyOf(t), t])).values()];
       const sound = soundOf(reference, bpmOf);
       const beside = vibe.neighbors(new Set(reference.map(songKeyOf)));
       const similar: Song[] = [];

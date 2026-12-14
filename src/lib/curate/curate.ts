@@ -98,10 +98,12 @@ export function describeLocal(spec: CurationSpec, count: number, runtimeSec: num
   const era = spec.eraRange ? ` from ${decadeLabel(spec.eraRange.from, spec.eraRange.to)}` : "";
   const profile = profileOf(spec);
   const occasion = profile && profile.id !== "open" ? ` for a ${profile.label.toLowerCase()}` : "";
-  const clean = spec.explicitPolicy === "clean-only" ? " Clean tracks only." : "";
+  const without = spec.excludeArtists?.length ? ` No ${spec.excludeArtists.join(" or ")} songs.` : "";
+  const clean = (spec.explicitPolicy === "clean-only" ? " Clean tracks only." : "") + without;
   const source = spec.artists?.length ? spec.artists.join(" and ") : spec.like;
   if (source) {
-    const own = spec.artists?.length ? `by ${source}` : `from ${source}`;
+    // With both named, the playlist's own songs are in the count too.
+    const own = spec.artists?.length ? `by ${source}${spec.like ? ` or from ${spec.like}` : ""}` : `from ${source}`;
     const others = count - anchored;
     const mix = anchored === 0 ? `none ${own} fit the rest of the request, so these share the sound` : others > 0 ? `${anchored} ${own} and ${others} with a similar sound` : `all ${own}`;
     return `${count} track${count === 1 ? "" : "s"}: ${mix}${era}${occasion}, about ${Math.round(runtimeSec / 60)} minutes, ${ARC_WORDS[arc]}.${clean}`;

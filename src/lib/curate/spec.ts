@@ -29,6 +29,8 @@ export interface CurationSpec {
   artists?: string[];
   /** Only those artists, nobody similar. */
   artistOnly?: boolean;
+  /** Artists the request asks to leave out. */
+  excludeArtists?: string[];
   /** A playlist named as the model for this one. */
   like?: string;
 }
@@ -136,10 +138,12 @@ export function validateSpec(raw: unknown): SpecResult {
     spec.artists = artists;
     if (r.artistOnly === true) spec.artistOnly = true;
   }
+  const excludeArtists = words(r.excludeArtists).map((a) => a.trim().slice(0, 80)).slice(0, 5);
+  if (excludeArtists.length > 0) spec.excludeArtists = excludeArtists;
   if (typeof r.like === "string" && r.like.trim()) spec.like = r.like.trim().slice(0, 100);
 
   // A request with nothing the system can match on (no genre, mood, era, tempo or occasion) gets one question, not a guess.
-  const usable = genres.length + subgenres.length + moods.length > 0 || spec.eraRange || spec.bpmRange || spec.profile || spec.artists || spec.like;
+  const usable = genres.length + subgenres.length + moods.length > 0 || spec.eraRange || spec.bpmRange || spec.profile || spec.artists || spec.excludeArtists || spec.like;
   const clarification = typeof r.clarification === "string" && r.clarification.trim() && !usable ? r.clarification.trim().slice(0, 300) : usable ? null : CLARIFYING_QUESTION;
   return { spec, clarification, notes };
 }

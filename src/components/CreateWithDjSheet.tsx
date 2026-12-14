@@ -89,7 +89,6 @@ function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; c
       return;
     }
     setSaving(false);
-    useCurateUi.getState().setDraft(null);
     close();
     router.push(`/playlist?id=${id}`);
   }
@@ -108,8 +107,8 @@ function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; c
     close();
   }
 
+  /** Drops this preview only: a list that is already playing unsaved keeps its bar. */
   function discard() {
-    useCurateUi.getState().setDraft(null);
     setResult(null);
     close();
   }

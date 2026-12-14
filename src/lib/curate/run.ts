@@ -76,19 +76,20 @@ export async function runCuration(body: CurateRequestBody, deps: CurateDeps): Pr
     ({ spec, notes } = checked);
   } else {
     const { rest, ...named } = findMentions(text, tracks, playlists);
-    const found = { artists: named.artists, artistOnly: named.artistOnly, like: named.like ?? undefined };
+    const found = { artists: named.artists, artistOnly: named.artistOnly, excludeArtists: named.excluded, like: named.like ?? undefined };
     // With nothing left but the names, there is nothing for the model to read.
     const raw = rest ? await deps.parseWithLlm(rest) : null;
-    const fromModel = raw != null ? validateSpec({ ...(raw as object), ...found }) : null;
+    // The model's answer is judged without the names: with them added, an empty answer would pass and the rest of the request would be lost.
+    const fromModel = raw != null ? validateSpec(raw) : null;
     let result: SpecResult;
     if (fromModel && !fromModel.clarification) {
-      result = fromModel;
+      result = validateSpec({ ...(raw as object), ...found });
       usedModelForSpec = true;
     } else {
       // The model is off, failed or found nothing usable: the local reader gets a go before the person is asked anything.
       const read = parseRequestLocally(rest);
       // Naming an artist or a playlist is enough on its own.
-      const local = named.artists.length > 0 || named.like ? validateSpec({ ...read.spec, ...found }) : read;
+      const local = named.artists.length > 0 || named.excluded.length > 0 || named.like ? validateSpec({ ...read.spec, ...found }) : read;
       if (local !== read) local.notes.push(...read.notes);
       result = !local.clarification ? local : (fromModel ?? local);
     }
