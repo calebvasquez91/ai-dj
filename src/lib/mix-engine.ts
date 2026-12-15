@@ -982,23 +982,18 @@ export function planTransition({
     : rawEntryOffsetSec;
   const latestSensibleEntrySec = Math.max(0, next.track.durationSec - MIN_CROSSFADE_SEC);
 
-  // Bar/phrase matching: when BOTH tracks have a trustworthy song map
-  // (src/lib/song-map.ts), start the incoming track on one of its bar lines
-  // — or an 8-bar phrase boundary — shifted so both tracks are on the same
-  // beat of the bar when the mix begins. This replaces the beat-level
-  // phase-lock below, which only guarantees the beats line up, not which
-  // beat of the bar. Drop transitions stay on the nearest bar line rather
-  // than a phrase boundary a couple of bars away, since they have to land
-  // the incoming drop at the end of the window. Anything the maps can't
-  // answer falls through to the beat-grid logic unchanged.
+  // Bar matching: when BOTH tracks have a trustworthy song map
+  // (src/lib/song-map.ts), start the incoming track on one of its bar lines,
+  // shifted so both tracks are on the same beat of the bar when the mix
+  // begins. This replaces the beat-level phase-lock below, which only
+  // guarantees the beats line up, not which beat of the bar. Anything the
+  // maps can't answer falls through to the beat-grid logic unchanged.
   // Only when each map's tempo agrees with that track's analysed tempo (which drives tempo sync and playback rate).
   const barAlignedEntrySec =
     quantize &&
     songMapMatchesBpm(next.analysis.songMap, next.analysis.bpm) &&
     songMapMatchesBpm(current.analysis.songMap, current.analysis.bpm)
-    ? alignEntryToBar(next.analysis.songMap, rawEntryOffsetSec, current.analysis.songMap, currentElapsedSec, {
-        preferPhrase: transition.category !== "drop",
-      })
+    ? alignEntryToBar(next.analysis.songMap, rawEntryOffsetSec, current.analysis.songMap, currentElapsedSec)
     : null;
   let entryOffsetSec = barAlignedEntrySec ?? baseEntryOffsetSec;
   // Fallback phase-lock (no usable song maps): snapping to the incoming track's own beat grid gets the

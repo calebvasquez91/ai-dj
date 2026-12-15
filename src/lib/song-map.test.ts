@@ -222,3 +222,30 @@ describe("buildSongMap across tempos and patterns", { timeout: 30_000 }, () => {
     });
   }
 });
+
+describe("buildSongMap on low sample rates", () => {
+  // 16 kHz is where the 2-5 kHz band has exactly zero bins after decimation; below it the band is simply empty.
+  for (const sampleRate of [11025, 16000, 22050]) {
+    it(`${sampleRate} Hz: every value finite and the beats still found`, () => {
+      const song = renderSynthSong({ bpm: 120, sections: SHORT, sampleRate, seed: 2 });
+      const map = buildSongMap(song.samples, song.sampleRate, song.truth.durationSec);
+      expect(map).not.toBeNull();
+      expect(map!.beats.every(Number.isFinite)).toBe(true);
+      expect(map!.downbeats.every(Number.isFinite)).toBe(true);
+      expect(Number.isFinite(map!.downbeatConfidence)).toBe(true);
+      expect(fMeasure(map!.beats, song.truth.beats, 0.07).f).toBeGreaterThan(0.9);
+    });
+  }
+});
+
+describe("buildSongMap with a lead-in before bar 1", () => {
+  // The grid is extended back towards t=0; a lead-in must not be mistaken for "the audio starts on a beat".
+  for (const leadIn of [0.3, 0.9, 2.2]) {
+    it(`finds bar 1 after ${leadIn}s of silence`, () => {
+      const song = renderSynthSong({ bpm: 128, sections: SHORT, leadInSec: leadIn, seed: 4 });
+      const map = buildSongMap(song.samples, song.sampleRate, song.truth.durationSec);
+      expect(map).not.toBeNull();
+      expect(fMeasure(map!.downbeats, song.truth.downbeats, 0.07).f).toBeGreaterThan(0.85);
+    });
+  }
+});

@@ -247,7 +247,8 @@ export function computeSpectralFeatures(samples: Float32Array, sampleRate: numbe
         l += cur[k];
       }
       flux[name][t] = f;
-      level[name][t] = l / (hi - lo + 1);
+      // A band above the decimated Nyquist (low sample rates) has no bins; at ~16 kHz that was a divide by zero.
+      level[name][t] = hi >= lo ? l / (hi - lo + 1) : 0;
     }
     bass[t] = cur.slice(bassLo, bassHi + 1);
     prev.set(cur);
@@ -303,10 +304,14 @@ function normaliseOnsetStrength(raw: Float32Array, rateHz: number): Float32Array
 
 export interface TempoEstimate {
   bpm: number;
-  confidence: number;
 }
 
-/** Tempo from the autocorrelation of onset strength, with harmonic summation (a true beat period also has energy at 2x and 4x its lag) and a weak log-Gaussian prior around 120 BPM against octave errors. */
+/**
+ * Tempo from the autocorrelation of onset strength: the lag with the strongest harmonic-summed periodicity decides
+ * the tempo *family*, then a log-normal prior around 120 BPM chooses its octave (half / same / double). Trust in the
+ * result is NOT computed here — the song map's tempoConfidence comes from how evenly the tracked beats fall
+ * (beatRegularity), which separated right from wrong tempos far better than the autocorrelation peak ratio did.
+ */
 export function estimateTempoFromOnsets(oss: Float32Array, frameRateHz: number): TempoEstimate | null {
   const minLag = Math.max(2, Math.floor((60 / MAX_BPM) * frameRateHz));
   const maxLag = Math.ceil((60 / MIN_BPM) * frameRateHz);
@@ -322,23 +327,21 @@ export function estimateTempoFromOnsets(oss: Float32Array, frameRateHz: number):
   }
   if (acf[0] <= 0) return null;
 
-  // Harmonic-summed periodicity per lag, with NO tempo prior: this decides the tempo *family* (beat, dotted beat,
-  // ...) purely from the audio.
-  const scores = new Float64Array(maxLag + 2);
-  for (let lag = minLag; lag <= maxLag; lag++) {
+  // Harmonic-summed periodicity per lag, with NO tempo prior: this decides the tempo family purely from the audio.
+  const score = (lag: number) => {
     let s = acf[lag];
     if (lag * 2 <= acfLen) s += 0.5 * acf[lag * 2];
     if (lag * 4 <= acfLen) s += 0.25 * acf[lag * 4];
-    scores[lag] = s;
-  }
+    return s;
+  };
   let best = minLag;
-  for (let lag = minLag; lag <= maxLag; lag++) if (scores[lag] > scores[best]) best = lag;
-  if (scores[best] <= 0) return null;
+  for (let lag = minLag; lag <= maxLag; lag++) if (score(lag) > score(best)) best = lag;
+  if (score(best) <= 0) return null;
 
-  // The prior then only chooses the OCTAVE of that winner (half / same / double), by raw autocorrelation evidence
-  // weighted by how plausible each tempo is (log-normal around 120 BPM). A pulse every 2 beats (kick on 1 and 3)
-  // or a fast track both show up as the half-tempo lag; the prior is what tips them to the faster beat. Letting
-  // the prior pull the estimate to a *different* tempo family instead turned a clean 170 BPM track into 113.
+  // The prior then only chooses the OCTAVE of that winner, by raw autocorrelation evidence weighted by how plausible
+  // each tempo is. A pulse every 2 beats (kick on 1 and 3) or a fast track both show up as the half-tempo lag; the
+  // prior tips them to the faster beat. Letting the prior pull the estimate to a *different* tempo family instead
+  // turned a clean 170 BPM track into 113 (= 2/3 of 170).
   const lagToBpm = (lag: number) => (60 * frameRateHz) / lag;
   const prior = (lag: number) =>
     Math.exp(-0.5 * (Math.log2(lagToBpm(lag) / TEMPO_PRIOR_CENTER_BPM) / TEMPO_PRIOR_SIGMA_OCTAVES) ** 2);
@@ -362,11 +365,6 @@ export function estimateTempoFromOnsets(oss: Float32Array, frameRateHz: number):
     }
   }
 
-  // Confidence: how far the winner stands above the best genuinely different (non-harmonic) tempo, on
-  // prior-weighted scores so implausible tempos don't count as doubt.
-  const weighted = (lag: number) => scores[lag] * prior(lag);
-  const reference = Math.max(weighted(best), weighted(familyLag));
-
   // Parabolic refinement of the lag (the grid is 10 ms: ~1.7% BPM resolution at 120 BPM without it).
   let lagRefined = best;
   if (best > minLag && best < maxLag) {
@@ -376,22 +374,7 @@ export function estimateTempoFromOnsets(oss: Float32Array, frameRateHz: number):
     const denom = a - 2 * b + c;
     if (denom < 0) lagRefined = best + (0.5 * (a - c)) / denom;
   }
-
-  let second = 0;
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    if (isHarmonic(lag, best)) continue;
-    if (weighted(lag) > second) second = weighted(lag);
-  }
-  const confidence = Math.max(0, Math.min(1, 1 - second / reference));
-  return { bpm: (60 * frameRateHz) / lagRefined, confidence };
-}
-
-function isHarmonic(lag: number, ref: number, tol = 0.05): boolean {
-  for (const k of [1, 2, 3, 4]) {
-    if (Math.abs(lag / (ref * k) - 1) <= tol) return true;
-    if (Math.abs(ref / (lag * k) - 1) <= tol) return true;
-  }
-  return false;
+  return { bpm: lagToBpm(lagRefined) };
 }
 
 // ---------------------------------------------------------------------------
@@ -490,6 +473,25 @@ export function extendBeatGrid(frames: number[], periodFrames: number, numFrames
   const last = frames[frames.length - 1];
   for (let k = 1, f = last + periodFrames; f <= numFrames - 1 && k <= maxExtension; k++, f = last + (k + 0) * periodFrames) after.push(f);
   return [...before.reverse(), ...frames, ...after];
+}
+
+/**
+ * True when the audio plausibly begins right on a beat (a sample-aligned loop, a DJ edit): the extended grid has a
+ * beat within 60 ms of t=0, the first beat that was actually TRACKED is no more than a couple of beats in (so the grid
+ * isn't being extrapolated far across an intro), and the audio is already sounding at t=0 (not silence or a fade-in).
+ * extendBeatGrid always leaves a grid beat within one period of 0, so the first test alone would pass by chance for
+ * about one track in eight that really starts with a lead-in.
+ */
+function audioStartsOnGrid(features: SpectralFeatures, tracked: number[], extended: number[], periodFrames: number): boolean {
+  if (frameToSec(extended[0], features) > START_ALIGN_SEC) return false;
+  if (tracked[0] > 2.5 * periodFrames) return false;
+  const head = Math.min(features.numFrames, Math.max(2, Math.round(0.1 * features.frameRateHz)));
+  let headRms = 0;
+  for (let t = 0; t < head; t++) headRms += features.rms[t];
+  headRms /= head;
+  const sorted = Float32Array.from(features.rms).sort();
+  const median = sorted[Math.floor(sorted.length / 2)] || 0;
+  return median > 0 && headRms >= 0.3 * median;
 }
 
 /** Parabolic peak interpolation on the onset strength around a frame: sub-frame beat time (frames). */
@@ -839,7 +841,7 @@ function mapAtTempo(features: SpectralFeatures, tempoBpm: number, durationSec: n
   // mean tempo implied by the tracked beats (tracks drift the tempo estimate alone can't see)
   const bpm = (60 * (beats.length - 1)) / (beats[beats.length - 1] - beats[0]);
 
-  const startsOnBeat = frameToSec(beatFrames[0], features) <= START_ALIGN_SEC;
+  const startsOnBeat = audioStartsOnGrid(features, tracked, beatFrames, periodFrames);
   const { positions, confidence: downbeatConfidence } = estimateBarPositions(beatFrames, features, { startsOnBeat });
   const downbeatFrames: number[] = [];
   let phase = -1;

@@ -14,9 +14,6 @@ import { isPhraseGridTrustworthy, type SongMap } from "@/lib/song-map";
 /** How far a song map's tempo may sit from the analysis tempo (as a fraction) and still count as the same tempo. */
 const BPM_AGREEMENT_TOLERANCE = 0.04;
 
-/** A phrase boundary within this many bars of the target wins over the nearest bar line. */
-const PHRASE_PREFERENCE_BARS = 2;
-
 function barLength(map: SongMap, index: number): number {
   const d = map.downbeats;
   if (index + 1 < d.length) return d[index + 1] - d[index];
@@ -52,23 +49,18 @@ export function beatInBarAt(map: SongMap | null | undefined, timeSec: number): n
   return Math.min(3.999, Math.max(0, (4 * (timeSec - map.downbeats[i])) / len));
 }
 
-/** The bar line nearest `timeSec` — or the 8-bar phrase boundary instead, when one is within two bars. Null when the map is untrustworthy. */
-export function snapToDownbeatOrPhrase(
-  map: SongMap | null | undefined,
-  timeSec: number,
-  { preferPhrase = true }: { preferPhrase?: boolean } = {}
-): number | null {
+/**
+ * The bar line nearest `timeSec`. Null when the map is untrustworthy.
+ *
+ * Deliberately not the 8-bar phrase boundary: the map carries them, but phrases.confidence reads about the same for a
+ * right and a wrong phase, and the phase has never been measured on real full-length tracks, so snapping to it moved
+ * entries up to two bars (including back into a quiet intro) on no evidence.
+ */
+export function snapToDownbeat(map: SongMap | null | undefined, timeSec: number): number | null {
   if (!isPhraseGridTrustworthy(map)) return null;
   let bar = map.downbeats[0];
   for (const t of map.downbeats) if (Math.abs(t - timeSec) < Math.abs(bar - timeSec)) bar = t;
-  const barLen = barLength(map, Math.max(0, barIndexAt(map, bar)));
-  let best = bar;
-  if (preferPhrase && map.phrases.confidence > 0 && map.phrases.bars8.length > 0) {
-    let phrase = map.phrases.bars8[0];
-    for (const t of map.phrases.bars8) if (Math.abs(t - timeSec) < Math.abs(phrase - timeSec)) phrase = t;
-    if (Math.abs(phrase - timeSec) <= PHRASE_PREFERENCE_BARS * barLen) best = phrase;
-  }
-  return best;
+  return bar;
 }
 
 /**
@@ -83,22 +75,19 @@ export function songMapMatchesBpm(map: SongMap | null | undefined, analysisBpm: 
 }
 
 /**
- * Where to start the incoming track: on one of its bar lines (or phrase boundary) near `rawEntrySec`, shifted
+ * Where to start the incoming track: on one of its bar lines near `rawEntrySec`, shifted
  * forward by the outgoing track's current beat-in-bar so both tracks are on the same beat of their bar at the
- * moment the mix begins. `preferPhrase: false` keeps to the nearest bar line (use it when the entry point has to
- * land a specific moment, e.g. a drop, to within a bar). Null when either song map can't be trusted — the caller
- * keeps its beat-grid logic.
+ * moment the mix begins. Null when either song map can't be trusted — the caller keeps its beat-grid logic.
  */
 export function alignEntryToBar(
   incoming: SongMap | null | undefined,
   rawEntrySec: number,
   outgoing: SongMap | null | undefined,
-  outgoingTimeSec: number | null,
-  options: { preferPhrase?: boolean } = {}
+  outgoingTimeSec: number | null
 ): number | null {
   if (outgoingTimeSec == null) return null;
   const outBeat = beatInBarAt(outgoing, outgoingTimeSec);
-  const base = snapToDownbeatOrPhrase(incoming, rawEntrySec, options);
+  const base = snapToDownbeat(incoming, rawEntrySec);
   if (outBeat == null || base == null || !incoming) return null;
   const len = barLength(incoming, Math.max(0, barIndexAt(incoming, base)));
   const shifted = base + (outBeat / 4) * len;
