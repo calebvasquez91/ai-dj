@@ -228,6 +228,7 @@ function LibraryContent() {
         </p>
       ) : (
         <TrackGrid
+          singleSongs={query.trim() !== ""}
           tracks={filtered}
           onRemove={isAdmin ? handleRemove : undefined}
           selectedIds={selectMode ? selectedIds : undefined}

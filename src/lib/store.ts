@@ -154,6 +154,8 @@ interface PlayerState {
   radioNotice: RadioNotice | null;
   /** Starts a radio from a song: it plays, and songs that go with it queue behind it and keep coming. Does nothing while SEED_RADIO_ENABLED is off. */
   startRadio: (seed: Track) => void;
+  /** One song picked on its own (from search): it plays from the start and the radio queues songs that go with it, never the other search results. */
+  playSong: (track: Track) => void;
   /** The previous shuffle session's opening batch ids — nudges a fresh session's very first pick away from repeating the same start, without hard-excluding it. */
   recentShuffleOpeningIds: string[];
   /** id of the track requestAiNextPick last moved to the front of the queue — null whenever no AI pick is active (shuffle off, or the pick hasn't resolved yet). Drives the "AI Pick" badge in QueuePanel. */
@@ -689,6 +691,16 @@ export const useStore = create<PlayerState>()(
         // One song played on its own, from no playlist or list: the DJ keeps going with songs that go with it (seed radio), but only when the person has switched
         // that on in Settings. The "Radio" button on a song starts one whatever this setting says.
         if (SEED_RADIO_ENABLED && !radioStartGuard.on && isLoneSongPlay(tracks, sourcePlaylistId) && tracks[startIndex] && autoRadioOn()) get().startRadio(tracks[startIndex]);
+      },
+
+      playSong: (track) => {
+        radioStartGuard.on = true;
+        try {
+          get().playTrackList([track], 0);
+        } finally {
+          radioStartGuard.on = false;
+        }
+        get().startRadio(track);
       },
 
       startRadio: (seed) => {

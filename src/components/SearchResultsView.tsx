@@ -47,9 +47,9 @@ function MoreButton({ title, onOpen }: { title: string; onOpen: () => void }) {
   );
 }
 
-/** A list of songs, one per row: cover, the full title, the artist, the length, and the "more" button. A tap on the row plays it, with `playlist` (the whole result list) as the queue. */
-function SongRows({ tracks, playlist, onMore }: { tracks: Track[]; playlist: Track[]; onMore: (track: Track) => void }) {
-  const playTrackList = useStore((s) => s.playTrackList);
+/** A list of songs, one per row: cover, the full title, the artist, the length, and the "more" button. A tap on the row plays it and queues songs that go with it. */
+function SongRows({ tracks, onMore }: { tracks: Track[]; onMore: (track: Track) => void }) {
+  const playSong = useStore((s) => s.playSong);
   const currentTrackId = useStore((s) => s.currentTrack?.id);
   return (
     <div className="flex flex-col">
@@ -61,7 +61,7 @@ function SongRows({ tracks, playlist, onMore }: { tracks: Track[]; playlist: Tra
           coverUrl={track.thumbnailUrl}
           durationSec={track.durationSec}
           active={currentTrackId === track.id}
-          onPlay={() => playTrackList(playlist, Math.max(0, playlist.indexOf(track)))}
+          onPlay={() => playSong(track)}
           trailing={
             <>
               {track.playPreference === "must" && (
@@ -79,8 +79,9 @@ function SongRows({ tracks, playlist, onMore }: { tracks: Track[]; playlist: Tra
 }
 
 /** The best match, large, with a play button: an artist, a playlist or a song. */
-function TopResultCard({ result, songs, onOpenArtist }: { result: TopResult; songs: Track[]; onOpenArtist: (artist: ArtistEntry) => void }) {
+function TopResultCard({ result, onOpenArtist }: { result: TopResult; onOpenArtist: (artist: ArtistEntry) => void }) {
   const playTrackList = useStore((s) => s.playTrackList);
+  const playSong = useStore((s) => s.playSong);
   const router = useRouter();
 
   let picture: React.ReactNode;
@@ -115,7 +116,7 @@ function TopResultCard({ result, songs, onOpenArtist }: { result: TopResult; son
     title = track.title;
     kind = "Song";
     detail = track.artist || "Unknown artist";
-    play = () => playTrackList(songs, Math.max(0, songs.indexOf(track)));
+    play = () => playSong(track);
     open = play;
   }
 
@@ -208,7 +209,7 @@ function SongsList({ tracks, onMore }: { tracks: Track[]; onMore: (track: Track)
           </Button>
         </div>
       )}
-      <SongRows tracks={tracks.slice(0, shown)} playlist={tracks} onMore={onMore} />
+      <SongRows tracks={tracks.slice(0, shown)} onMore={onMore} />
       {tracks.length > shown && (
         <Button variant="secondary" className="self-center" onClick={() => setShown((n) => n + RESULTS_PAGE)}>
           Show more ({tracks.length - shown} left)
@@ -325,11 +326,11 @@ export function SearchResultsView({ query }: { query: string }) {
         )
       ) : (
         <>
-          {top && <TopResultCard result={top} songs={songs} onOpenArtist={openArtist} />}
+          {top && <TopResultCard result={top} onOpenArtist={openArtist} />}
           {songs.length > 0 && (
             <section aria-label="Songs" className="flex flex-col gap-1">
               <SectionHeader title="Songs" />
-              <SongRows tracks={songs.slice(0, ALL_PREVIEW)} playlist={songs} onMore={setMoreFor} />
+              <SongRows tracks={songs.slice(0, ALL_PREVIEW)} onMore={setMoreFor} />
               {songs.length > ALL_PREVIEW && (
                 <Button variant="secondary" className="mt-2 self-center" onClick={() => chooseTab("songs")}>
                   Show all {songs.length} songs

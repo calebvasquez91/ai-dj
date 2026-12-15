@@ -192,3 +192,29 @@ describe("radioProfile, radioNeedsMore, isLoneSongPlay", () => {
     expect(isLoneSongPlay([], undefined)).toBe(false);
   });
 });
+
+describe("radio from a single searched song", () => {
+  const seed = song({ id: "seed", title: "12 to 12 (Clean)", artist: "sombr", genre: "Alternative", subgenres: [] });
+  it("queues the same artist and genre, not other genres that only match on tempo or titles that share words", () => {
+    const sameArtist = song({ id: "artist", title: "back to friends", artist: "sombr", genre: "Alternative" });
+    const sameGenre = song({ id: "genre", title: "something else", artist: "Other", genre: "Alternative" });
+    const titleOnly = song({ id: "title", title: "12 Problems", artist: "Rapper", genre: "Hip-Hop" });
+    const ids = radioCandidates(seed, [seed, sameArtist, sameGenre, titleOnly], opts).map((c) => c.track.id);
+    expect(ids).toEqual(["artist", "genre"]);
+  });
+  it("puts the searched artist's other songs near the front, and leaves Christmas songs out", () => {
+    const fillers = Array.from({ length: 60 }, (_, i) => song({ id: `f${i}`, title: `a${i}`, artist: `Band ${i}`, genre: "Alternative" }));
+    const own = song({ id: "own", title: "zz last by name", artist: "sombr", genre: "Alternative" });
+    const xmas = song({ id: "xmas", title: "A Christmas One", artist: "Band X", genre: "Alternative" });
+    const ids = buildRadioQueue(seed, [seed, ...fillers, xmas, own], opts).tracks.map((t) => t.id);
+    expect(ids.indexOf("own")).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf("own")).toBeLessThan(3);
+    expect(ids).not.toContain("xmas");
+  });
+  it("never queues another version of the searched song, or two versions of one song", () => {
+    const other = song({ id: "v2", title: "12 to 12 (Quick Hit Clean)", artist: "sombr", genre: "Alternative" });
+    const a = song({ id: "a", title: "back to friends (Clean)", artist: "sombr", genre: "Alternative" });
+    const b = song({ id: "b", title: "back to friends (Quick Hit Clean)", artist: "sombr", genre: "Alternative" });
+    expect(radioCandidates(seed, [seed, other, a, b], opts)).toHaveLength(1);
+  });
+});
