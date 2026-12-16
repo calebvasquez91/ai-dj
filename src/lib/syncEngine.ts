@@ -28,7 +28,7 @@ import {
   type TransitionPlan,
 } from "@/lib/mix-engine";
 import { energyProfileFromPeaks } from "@/lib/energyProfile";
-import { snapToDownbeatOrPhrase } from "@/lib/phrase-align";
+import { snapToDownbeat } from "@/lib/phrase-align";
 import { formatTime } from "@/lib/format";
 import { TRANSITION_FX_ENABLED } from "@/lib/transitionFx";
 
@@ -376,7 +376,7 @@ export function buildSyncReport({
   const latestExit = Math.min(mixOutSec ?? Math.max(0, durationA - windowSec), Math.max(0, MAX_ACTIVE_PLAY_SEC - windowSec));
   const wanted = Math.max(currentElapsedSec ?? 0, latestExit);
   const mixOutSecFinal = Math.min(wanted, Math.max(0, durationA));
-  const barLine = snapToDownbeatOrPhrase(current.analysis.songMap, mixOutSecFinal, { preferPhrase: false });
+  const barLine = snapToDownbeat(current.analysis.songMap, mixOutSecFinal);
   const beatGrid = snapToBeatGrid(
     mixOutSecFinal,
     current.analysis.beatGridOffsetSec,

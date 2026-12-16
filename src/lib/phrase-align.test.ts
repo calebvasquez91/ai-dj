@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignEntryToBar, beatInBarAt, songMapMatchesBpm, snapToDownbeatOrPhrase } from "./phrase-align";
+import { alignEntryToBar, beatInBarAt, songMapMatchesBpm, snapToDownbeat } from "./phrase-align";
 import type { SongMap } from "./song-map";
 
 /** A 120 BPM song: bars are 2 s long, 8-bar phrases every 16 s. */
@@ -46,26 +46,20 @@ describe("beatInBarAt", () => {
   });
 });
 
-describe("snapToDownbeatOrPhrase", () => {
+describe("snapToDownbeat", () => {
   it("snaps to the nearest bar line", () => {
-    expect(snapToDownbeatOrPhrase(map(), 21.2)).toBe(22);
-    expect(snapToDownbeatOrPhrase(map(), 20.8)).toBe(20);
+    expect(snapToDownbeat(map(), 21.2)).toBe(22);
+    expect(snapToDownbeat(map(), 20.8)).toBe(20);
   });
 
-  it("prefers an 8-bar phrase boundary within two bars", () => {
-    // 16 is a phrase start; 17.9 is nearest bar line 18 but within two bars (4 s) of the phrase at 16
-    expect(snapToDownbeatOrPhrase(map(), 17.9)).toBe(16);
-    // 20.1 is 4.1 s from 16 and 11.9 s from 32: stays on the bar line
-    expect(snapToDownbeatOrPhrase(map(), 20.1)).toBe(20);
-  });
-
-  it("ignores phrase boundaries when the phrase confidence is zero", () => {
-    expect(snapToDownbeatOrPhrase(map({ phrases: { bars8: [0, 16, 32], bars16: [], bars32: [], confidence: 0 } }), 17.9)).toBe(18);
+  it("does not jump to a phrase boundary, however close (the phrase phase is unvalidated)", () => {
+    // 16 is an 8-bar phrase start in this fixture; 17.9 still takes the bar line at 18
+    expect(snapToDownbeat(map(), 17.9)).toBe(18);
   });
 
   it("returns null for an untrustworthy map", () => {
-    expect(snapToDownbeatOrPhrase(map({ tempoConfidence: 0.01 }), 10)).toBeNull();
-    expect(snapToDownbeatOrPhrase(undefined, 10)).toBeNull();
+    expect(snapToDownbeat(map({ tempoConfidence: 0.01 }), 10)).toBeNull();
+    expect(snapToDownbeat(undefined, 10)).toBeNull();
   });
 });
 
@@ -114,19 +108,18 @@ describe("songMapMatchesBpm", () => {
 
 describe("alignEntryToBar — nearest candidate", () => {
   // 120 BPM map: bars are 2 s long. Outgoing is at 11.75 s = beat 3.5 of its bar, so the shift is 1.75 s.
-  const opts = { preferPhrase: false };
 
   it("takes the same beat of the bar one bar earlier when that lands closer to the wanted entry", () => {
-    expect(alignEntryToBar(map(), 20, map(), 11.75, opts)).toBeCloseTo(19.75, 6); // 21.75 vs 19.75: earlier is closer to 20
-    expect(alignEntryToBar(map(), 18.2, map(), 11.75, opts)).toBeCloseTo(17.75, 6); // base 18: 19.75 vs 17.75
+    expect(alignEntryToBar(map(), 20, map(), 11.75)).toBeCloseTo(19.75, 6); // 21.75 vs 19.75: earlier is closer to 20
+    expect(alignEntryToBar(map(), 18.2, map(), 11.75)).toBeCloseTo(17.75, 6); // base 18: 19.75 vs 17.75
   });
 
   it("keeps the forward shift when that is the closer one", () => {
-    expect(alignEntryToBar(map(), 21, map(), 11.75, opts)).toBeCloseTo(21.75, 6); // base 20: 21.75 vs 19.75
-    expect(alignEntryToBar(map(), 19, map(), 11.75, opts)).toBeCloseTo(19.75, 6); // base 18: 19.75 vs 17.75
+    expect(alignEntryToBar(map(), 21, map(), 11.75)).toBeCloseTo(21.75, 6); // base 20: 21.75 vs 19.75
+    expect(alignEntryToBar(map(), 19, map(), 11.75)).toBeCloseTo(19.75, 6); // base 18: 19.75 vs 17.75
   });
 
   it("never steps back before the start of the track", () => {
-    expect(alignEntryToBar(map(), 0, map(), 1.9, opts)).toBeGreaterThanOrEqual(0);
+    expect(alignEntryToBar(map(), 0, map(), 1.9)).toBeGreaterThanOrEqual(0);
   });
 });

@@ -851,19 +851,19 @@ function makeSongMap(barSec: number, bars = 40): NonNullable<TrackAnalysis["song
 describe("planTransition with song maps", () => {
   const bar = 1.875; // 128 BPM
 
-  it("starts the incoming track on a phrase boundary, on the same beat of the bar as the outgoing track", () => {
+  it("starts the incoming track by a bar line, on the same beat of the bar as the outgoing track", () => {
     const plan = planTransition({
       current: { track: makeTrack("a", 240), analysis: makeAnalysis({ bpm: 128, songMap: makeSongMap(bar) }) },
       next: { track: makeTrack("b", 240), analysis: makeAnalysis({ bpm: 128, energyOnsetSec: 12.4, songMap: makeSongMap(bar) }) },
       currentElapsedSec: bar * 10 + bar / 2, // half way through a bar = beat 3 of 4
       forceTransitionId: "long-blend",
     });
-    // raw entry 12.4 s -> phrase boundary at 15 s (within two bars) -> + half a bar (14.06 s, the same beat of the bar
-    // one bar earlier, is closer to the wanted 12.4 s than 15.94 s)
-    expect(plan.incomingEntryOffsetSec).toBeCloseTo(15 + bar / 2 - bar, 3);
+    // raw entry 12.4 s -> nearest bar line 13.125 s (7 bars) -> + half a bar; the same beat of the bar one bar earlier
+    // (12.19 s) is closer to the wanted 12.4 s than 14.06 s. No jump to the phrase boundary at 15 s.
+    expect(plan.incomingEntryOffsetSec).toBeCloseTo(6.5 * bar, 3);
   });
 
-  it("keeps drop transitions on the nearest bar line instead of a distant phrase boundary", () => {
+  it("keeps drop transitions on a bar line", () => {
     const plan = planTransition({
       current: { track: makeTrack("a", 240), analysis: makeAnalysis({ bpm: 128, songMap: makeSongMap(bar) }) },
       next: {
@@ -873,10 +873,9 @@ describe("planTransition with song maps", () => {
       currentElapsedSec: bar * 10,
       forceTransitionId: "double-drop",
     });
-    // raw = drop 30 s - window; the result is a bar line (multiple of 1.875), not forced onto an 8-bar phrase (multiples of 15)
+    // raw = drop 30 s - window; with the outgoing track on its downbeat the result is a bar line (multiple of 1.875)
     const bars = plan.incomingEntryOffsetSec / bar;
     expect(Math.abs(bars - Math.round(bars))).toBeLessThan(1e-3);
-    expect(plan.incomingEntryOffsetSec % 15).not.toBeCloseTo(0, 3);
   });
 
   it("lands a drop transition's entry within a bar of where the incoming drop needs it, whatever beat the outgoing track is on", () => {

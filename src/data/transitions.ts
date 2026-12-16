@@ -81,7 +81,7 @@ export const transitions: TransitionEntry[] = [
     id: "phrase-blend",
     name: "Phrase Blend",
     category: "blend",
-    description: "A moderate overlap aligned to a musical phrase boundary, in the classic disco/house blending tradition.",
+    description: "A moderate overlap with the incoming track brought in on the beat, in the classic disco/house blending tradition.",
     idealBpmDeltaMax: 0.05,
     idealGenres: ["house", "disco"],
     executable: true,
