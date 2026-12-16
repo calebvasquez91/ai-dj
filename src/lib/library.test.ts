@@ -74,3 +74,15 @@ describe("topTags", () => {
     expect(topTags([track("1", "A")])).toEqual([]);
   });
 });
+
+describe("artistsOf with several artists on a song", () => {
+  it("lists the song under each of them, and keeps an act with a separator in its name whole", () => {
+    const groups = artistsOf([track("1", "310babii & Saweetie"), track("2", "Saweetie vs Sabrina Carpenter"), track("3", "Earth, Wind & Fire")]);
+    expect(groups.map((g) => [g.name, g.tracks.map((t) => t.id)])).toEqual([
+      ["310babii", ["1"]],
+      ["Earth, Wind & Fire", ["3"]],
+      ["Sabrina Carpenter", ["2"]],
+      ["Saweetie", ["1", "2"]],
+    ]);
+  });
+});

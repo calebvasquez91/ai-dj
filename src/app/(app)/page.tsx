@@ -47,7 +47,7 @@ function MixCard({ mix }: { mix: MixCardData }) {
 }
 
 function TrackCard({ track, onPlay }: { track: Track; onPlay: () => void }) {
-  return <MediaCard cover={<CoverArt title={track.title} src={track.thumbnailUrl} />} title={track.title} subtitle={track.artist} onClick={onPlay} />;
+  return <MediaCard cover={<CoverArt title={track.title} src={track.thumbnailUrl} />} title={track.title} artist={track.artist} onClick={onPlay} />;
 }
 
 function HomeSkeleton() {
@@ -250,7 +250,7 @@ export default function Home() {
                   <MediaCard
                     cover={<CoverArt title={t.title} src={t.thumbnailUrl} />}
                     title={t.title}
-                    subtitle={t.artist}
+                    artist={t.artist}
                     onClick={() => playTrackList(picks, i)}
                   />
                 )}

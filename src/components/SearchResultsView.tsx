@@ -4,8 +4,9 @@ import { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useStore } from "@/lib/store";
 import { searchArtists, searchPlaylists, searchTracksWithGenres } from "@/lib/search";
-import { artistEntries, parseResultsTab, pickTopResult, resultsHref, songsLedByArtist, type ArtistEntry, type ResultsTab, type TopResult } from "@/lib/searchResults";
+import { artistEntries, findArtist, parseResultsTab, pickTopResult, resultsHref, songsLedByArtist, type ArtistEntry, type ResultsTab, type TopResult } from "@/lib/searchResults";
 import { PlaylistCover } from "@/components/PlaylistCover";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { SongActionsSheet } from "@/components/SongActionsSheet";
 import { PlayIcon, StarIcon } from "@/components/Icons";
 import { Button, Carousel, Chip, ChipRow, CoverArt, IconButton, MediaCard, SectionHeader, Text, TrackRow } from "@/ui";
@@ -87,7 +88,7 @@ function TopResultCard({ result, onOpenArtist }: { result: TopResult; onOpenArti
   let picture: React.ReactNode;
   let title: string;
   let kind: string;
-  let detail: string;
+  let detail: React.ReactNode;
   let play: () => void;
   let open: () => void;
   if (result.kind === "artist") {
@@ -115,7 +116,7 @@ function TopResultCard({ result, onOpenArtist }: { result: TopResult; onOpenArti
     picture = <CoverArt src={track.thumbnailUrl} title={track.title} size={88} />;
     title = track.title;
     kind = "Song";
-    detail = track.artist || "Unknown artist";
+    detail = <ArtistLinks artist={track.artist} />;
     play = () => playSong(track);
     open = play;
   }
@@ -124,22 +125,19 @@ function TopResultCard({ result, onOpenArtist }: { result: TopResult; onOpenArti
     <section aria-label="Top result" className="flex flex-col gap-2">
       <SectionHeader title="Top result" />
       <div className="relative flex items-center gap-4 rounded-card bg-surface-raised p-4">
-        <button
-          type="button"
-          onClick={open}
-          aria-label={`${kind}: ${title}`}
-          className="flex min-w-0 flex-1 flex-col gap-3 rounded-lg pr-16 text-left focus-visible:outline-2 focus-visible:outline-accent sm:flex-row sm:items-center sm:gap-4"
-        >
+        {/* Under the whole card, so a song's artist names can be links. */}
+        <button type="button" onClick={open} aria-label={`${kind}: ${title}`} className="absolute inset-0 z-[1] rounded-card focus-visible:outline-2 focus-visible:outline-accent" />
+        <div className="flex min-w-0 flex-1 flex-col gap-3 pr-16 text-left sm:flex-row sm:items-center sm:gap-4">
           {picture}
           <span className="min-w-0">
             <span className="block break-words text-2xl font-bold leading-tight tracking-tight text-foreground">{title}</span>
             <span className="mt-1 flex min-w-0 items-center gap-2 text-sm text-muted">
               <span className="shrink-0 rounded-full bg-background/60 px-2 py-0.5 text-xs font-semibold text-foreground">{kind}</span>
-              <span className="truncate">{detail}</span>
+              <span className={result.kind === "song" ? "min-w-0 break-words" : "truncate"}>{detail}</span>
             </span>
           </span>
-        </button>
-        <IconButton label={`Play ${title}`} variant="play" onClick={play} className="absolute bottom-4 right-4">
+        </div>
+        <IconButton label={`Play ${title}`} variant="play" onClick={play} className="absolute bottom-4 right-4 z-[2]">
           <PlayIcon size={22} className="translate-x-0.5" />
         </IconButton>
       </div>
@@ -219,6 +217,24 @@ function SongsList({ tracks, onMore }: { tracks: Track[]; onMore: (track: Track)
   );
 }
 
+/** An artist's picture, name and songs: the search results show it in place, and /artist is a page around it. */
+export function ArtistProfile({ artist, onMore }: { artist: ArtistEntry; onMore: (track: Track) => void }) {
+  return (
+    <>
+      <div className="flex items-center gap-4">
+        <ArtistPicture artist={artist} size={88} />
+        <div className="min-w-0">
+          <Text as="h1" variant="title" className="break-words">
+            {artist.name}
+          </Text>
+          <Text variant="secondary">Artist · {songCount(artist.tracks.length)}</Text>
+        </div>
+      </div>
+      <SongsList tracks={artist.tracks} onMore={onMore} />
+    </>
+  );
+}
+
 /**
  * The Search page's results for a submitted search, laid out like the music apps: filter chips on top (All, Songs, Artists, Playlists), then in All a top result with a play
  * button, the first songs, a row of artists and a row of playlists; each chip shows that kind in full. A song is a clean row (cover, the whole title, the artist, the length) with
@@ -246,7 +262,7 @@ export function SearchResultsView({ query }: { query: string }) {
   const top = useMemo(() => pickTopResult(query, { artists, playlists: matchedPlaylists, songs: rankedSongs }), [query, artists, matchedPlaylists, rankedSongs]);
   // When the search names an artist, their songs come first.
   const songs = useMemo(() => (top?.kind === "artist" ? songsLedByArtist(rankedSongs, top.artist) : rankedSongs), [top, rankedSongs]);
-  const artist = useMemo(() => (artistName == null ? null : (artistIndex.find((a) => a.name === artistName) ?? null)), [artistIndex, artistName]);
+  const artist = useMemo(() => (artistName == null ? null : findArtist(artistIndex, artistName)), [artistIndex, artistName]);
   const show = (view: { tab?: Tab; artist?: string | null }) => {
     const target = resultsHref(query, view);
     // Already showing that view (the chip that is selected was tapped again): nothing to add to the history.
@@ -291,16 +307,7 @@ export function SearchResultsView({ query }: { query: string }) {
               ← Back
             </Button>
           </div>
-          <div className="flex items-center gap-4">
-            <ArtistPicture artist={artist} size={88} />
-            <div className="min-w-0">
-              <Text as="h1" variant="title" className="break-words">
-                {artist.name}
-              </Text>
-              <Text variant="secondary">Artist · {songCount(artist.tracks.length)}</Text>
-            </div>
-          </div>
-          <SongsList tracks={artist.tracks} onMore={setMoreFor} />
+          <ArtistProfile key={artist.name} artist={artist} onMore={setMoreFor} />
         </div>
       ) : tab === "songs" ? (
         songs.length === 0 ? (

@@ -7,6 +7,7 @@ import { formatTime } from "@/lib/format";
 import { DualDeckStage } from "@/components/DualDeckStage";
 import { YouTubeDeckStage } from "@/components/YouTubeDeckStage";
 import { TrackThumbnail } from "@/components/TrackThumbnail";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { genreFamilies } from "@/data/styles";
 import type { DjSetMode } from "@/lib/mix-engine";
 import { DecksIcon, MixerIcon, NextIcon, PauseIcon, PlayIcon, PreviousIcon, QueueIcon } from "@/components/Icons";
@@ -124,7 +125,7 @@ export function PlayerBar() {
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{currentTrack.title}</p>
-                <p className={`text-xs text-muted truncate ${isTransitioning && queue[0] ? "max-tablet:hidden" : ""}`}>{currentTrack.artist}</p>
+                <p className={`text-xs text-muted truncate ${isTransitioning && queue[0] ? "max-tablet:hidden" : ""}`}><ArtistLinks artist={currentTrack.artist} /></p>
                 {isTransitioning && queue[0] && (
                   <p className="tablet:hidden text-xs font-semibold text-accent-pink truncate">Mixing into &ldquo;{queue[0].title}&rdquo;<GenrePairTag /></p>
                 )}

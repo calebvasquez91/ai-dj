@@ -44,6 +44,15 @@ interface CurateUi {
   /** The playlist being played without having been saved, or null. */
   draft: DraftPlaylist | null;
   setDraft: (draft: DraftPlaylist | null) => void;
+  /** A preview not yet played or saved, set aside while its person looks at an artist; the next opening of the sheet brings it back. */
+  kept: KeptPreview | null;
+  keep: (kept: KeptPreview | null) => void;
+}
+
+export interface KeptPreview {
+  request: string;
+  result: Extract<CurateResult, { kind: "preview" }>;
+  removed: Set<string>;
 }
 
 export interface DraftPlaylist {
@@ -56,6 +65,8 @@ export const useCurateUi = create<CurateUi>()((set) => ({
   initialRequest: "",
   draft: null,
   setDraft: (draft) => set({ draft }),
+  kept: null,
+  keep: (kept) => set({ kept }),
   show: (initialRequest = "") => set({ open: true, initialRequest }),
   close: () => set({ open: false }),
 }));

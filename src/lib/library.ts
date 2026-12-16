@@ -2,6 +2,7 @@
  * Library groupings for the Library and Search screens: artists, liked songs, the most-used tags, and which segment of
  * the Library the URL asks for. Pure, so the rules are tested; the screens only lay them out.
  */
+import { artistEntries, splitArtists } from "@/lib/searchResults";
 import type { Track } from "@/types/music";
 
 export type LibraryView = "songs" | "artists" | "genres" | "review" | "liked" | "fx";
@@ -28,23 +29,13 @@ export interface ArtistGroup {
 const UNKNOWN_ARTIST = "Unknown artist";
 
 /**
- * The library by artist: case and padding ignored when grouping (the first spelling seen is the one shown), songs in
- * library order within each, artists A to Z with "Unknown artist" last.
+ * The library by artist, grouped as the artist pages are (lib/searchResults: a song with several artists is under each of them), songs in library order within each,
+ * artists A to Z with the songs that name nobody under "Unknown artist" last.
  */
 export function artistsOf(tracks: readonly Track[]): ArtistGroup[] {
-  const groups = new Map<string, ArtistGroup>();
-  for (const track of tracks) {
-    const shown = track.artist.trim() || UNKNOWN_ARTIST;
-    const key = shown.toLowerCase();
-    const group = groups.get(key);
-    if (group) group.tracks.push(track);
-    else groups.set(key, { name: shown, tracks: [track] });
-  }
-  return [...groups.values()].sort((a, b) => {
-    if (a.name === UNKNOWN_ARTIST) return b.name === UNKNOWN_ARTIST ? 0 : 1;
-    if (b.name === UNKNOWN_ARTIST) return -1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-  });
+  const groups: ArtistGroup[] = artistEntries(tracks).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const unnamed = tracks.filter((t) => splitArtists(t.artist).length === 0);
+  return unnamed.length > 0 ? [...groups, { name: UNKNOWN_ARTIST, tracks: unnamed }] : groups;
 }
 
 /** The liked songs that are still in the library, newest like first (`likedIds` order). */

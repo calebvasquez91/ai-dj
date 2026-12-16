@@ -1,8 +1,9 @@
 "use client";
 
 import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useStore } from "@/lib/store";
+import { artistHref } from "@/lib/artistCredit";
 import { describeUploadFailures, uploadFiles } from "@/lib/localAudio";
 import { searchTracksWithGenres } from "@/lib/search";
 import { useLiked } from "@/lib/liked";
@@ -33,6 +34,7 @@ function LibraryContent() {
   // keystroke instead of blocking it. The initial value comes from the ?q=
   // param so a reload/shared link renders already-filtered with no flash.
   const params = useSearchParams();
+  const router = useRouter();
   const urlQuery = params.get("q") ?? "";
   const [query, setQuery] = useState(urlQuery);
   // The segment (Songs, Artists, Liked, FX) starts from ?view= so a link can open on one; after that it is local state,
@@ -251,9 +253,9 @@ function LibraryContent() {
                   title={a.name}
                   subtitle={`${a.tracks.length} song${a.tracks.length === 1 ? "" : "s"}`}
                   onClick={() => {
-                    // Their songs: the Songs segment, searched for the artist (the top search box shows it too).
-                    useStore.getState().setSearchQuery(a.name);
-                    setView("songs");
+                    // Noted in the address first, so Back from their page returns to this segment.
+                    window.history.replaceState(null, "", "/library?view=artists");
+                    router.push(artistHref(a.name));
                   }}
                 />
               </li>

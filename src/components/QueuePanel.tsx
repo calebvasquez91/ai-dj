@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { formatTime } from "@/lib/format";
 import { TrackThumbnail } from "@/components/TrackThumbnail";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { CloseIcon } from "@/components/Icons";
 import { FxLibraryPanel } from "@/components/FxLibraryPanel";
 import { LayerIndicator } from "@/components/LayerIndicator";
@@ -72,7 +73,9 @@ export function QueueBody() {
                 <TrackThumbnail thumbnailUrl={currentTrack.thumbnailUrl} title={currentTrack.title} size={40} />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium truncate">{currentTrack.title}</p>
-                  <p className="text-xs text-muted truncate">{currentTrack.artist}</p>
+                  <p className="text-xs text-muted break-words">
+                    <ArtistLinks artist={currentTrack.artist} />
+                  </p>
                 </div>
               </div>
             </div>
@@ -92,7 +95,9 @@ export function QueueBody() {
                     <TrackThumbnail thumbnailUrl={track.thumbnailUrl} title={track.title} size={36} />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{track.title}</p>
-                      <p className="text-xs text-muted truncate">{track.artist}</p>
+                      <p className="text-xs text-muted break-words">
+                        <ArtistLinks artist={track.artist} />
+                      </p>
                     </div>
                     {track.id === aiNextPickTrackId && (
                       <span

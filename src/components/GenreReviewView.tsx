@@ -1,5 +1,6 @@
 "use client";
 
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useGenreClient } from "@/lib/genreClient";
@@ -130,7 +131,9 @@ function ReviewRow({
         <input type="checkbox" checked={checked} onChange={onToggle} aria-label={`Select ${track.title}`} className="mt-1 h-4 w-4 shrink-0 accent-accent-purple" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{track.title}</p>
-          <p className="truncate text-xs text-muted">{track.artist}</p>
+          <p className="break-words text-xs text-muted">
+            <ArtistLinks artist={track.artist} />
+          </p>
         </div>
         <div className="flex shrink-0 gap-2">
           {top && (
