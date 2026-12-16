@@ -12,6 +12,7 @@ import {
   radioNeedsMore,
   radioProfile,
   radioScore,
+  songKey,
   type RadioFacts,
 } from "./radio";
 import type { Track } from "@/types/music";
@@ -210,6 +211,21 @@ describe("radio from a single searched song", () => {
     expect(ids.indexOf("own")).toBeGreaterThanOrEqual(0);
     expect(ids.indexOf("own")).toBeLessThan(3);
     expect(ids).not.toContain("xmas");
+  });
+  it("keeps numbered parts and non-Latin titles apart", () => {
+    const key = (title: string) => songKey({ title, artist: "X" });
+    expect(key("Interlude (Part 1) (Clean)")).not.toBe(key("Interlude (Part 2) (Clean)"));
+    expect(key("Interlude (Part 1) (Clean)")).toBe(key("Interlude (Part 1) (Dirty)"));
+    expect(key("봄날")).not.toBe(key("Выхода нет"));
+  });
+  it("counts a featured credit toward an artist's run", () => {
+    const items = [{ artist: "Drake ft 21 Savage" }, { artist: "Drake ft Future" }, { artist: "Other" }];
+    expect(enforceArtistSpacing(items, [{ artist: "Drake" }]).map((i) => i.artist)).toEqual(["Drake ft 21 Savage", "Other", "Drake ft Future"]);
+  });
+  it("keeps Christmas titles for a Holiday seed", () => {
+    const holiday = song({ id: "h", title: "Jingle Bell Rock", artist: "A", genre: "Holiday", subgenres: [] });
+    const xmas = song({ id: "hx", title: "Last Christmas", artist: "B", genre: "Holiday", subgenres: [] });
+    expect(radioCandidates(holiday, [holiday, xmas], opts).map((c) => c.track.id)).toEqual(["hx"]);
   });
   it("never queues another version of the searched song, or two versions of one song", () => {
     const other = song({ id: "v2", title: "12 to 12 (Quick Hit Clean)", artist: "sombr", genre: "Alternative" });

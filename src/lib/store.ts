@@ -532,16 +532,27 @@ async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Part
       radioStartGuard.on = false;
     }
   }
+  const batch = (similarArtists: string[]) => {
+    const s = get();
+    return nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
+  };
+  const noticeFor = (enough: boolean, similarArtists: string[]) => (enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) });
+  // Queue at once, so there is something to skip to; the similar artists refine it when they arrive.
+  const first = batch([]);
+  const session = { seedId: seed.id, playedIds: [], similarArtists: [] };
+  set({ queue: first.tracks, radioSession: session, radioNotice: noticeFor(first.enough, []), shuffleSession: null });
+
   const similarArtists = await fetchSimilarArtists(seed.artist);
   const s = get();
-  if (s.currentTrack?.id !== seed.id) return; // the person moved on while the artists were being looked up
-  const { tracks, enough } = nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
-  set({
-    queue: tracks,
-    radioSession: { seedId: seed.id, playedIds: [], similarArtists },
-    radioNotice: enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) },
-    shuffleSession: null,
-  });
+  // A different radio, or none: the person moved on.
+  if (similarArtists.length === 0 || s.radioSession?.seedId !== seed.id) return;
+  if (s.radioSession === session && s.currentTrack?.id === seed.id && s.queue === first.tracks) {
+    const refined = batch(similarArtists);
+    set({ queue: refined.tracks, radioSession: { ...session, similarArtists }, radioNotice: noticeFor(refined.enough, similarArtists) });
+  } else {
+    // The queue has been changed or played from since: keep it, and use the artists for later top-ups.
+    set({ radioSession: { ...s.radioSession, similarArtists }, radioNotice: s.radioNotice && { ...s.radioNotice, discover: similarArtists.slice(0, 5) } });
+  }
 }
 export const useStore = create<PlayerState>()(
   (set, get) => ({

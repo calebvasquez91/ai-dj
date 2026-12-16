@@ -49,19 +49,34 @@ export interface RadioOptions {
   genreFlow?: boolean;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Letters and numbers of every script count, so titles that are not in the Latin alphabet stay distinct.
+const norm = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 const artistKey = (t: Pick<Track, "artist">) => norm(t.artist);
 
-const artistNames = (t: Pick<Track, "artist">) => splitArtists(t.artist).map(norm).filter(Boolean);
+// A batch asks for each song's artists and key several times over the whole library, so both are worked out once per song object.
+type Identity = { names: string[]; key: string };
+const identityCache = new WeakMap<Pick<Track, "title" | "artist">, Identity>();
+
+function identity(track: Pick<Track, "title" | "artist">): Identity {
+  let found = identityCache.get(track);
+  if (!found) {
+    const names = splitArtists(track.artist).map(norm).filter(Boolean);
+    // Bracketed text is a version label ("Clean", "Quick Hit") unless it numbers a part.
+    const bare = track.title.replace(/\([^)]*\)|\[[^\]]*\]/g, (label) => (/\b(part|pt)\b/i.test(label) ? label : " "));
+    identityCache.set(track, (found = { names, key: `${names[0] ?? ""}|${norm(bare) || norm(track.title)}` }));
+  }
+  return found;
+}
+
+const artistNames = (t: Pick<Track, "title" | "artist">) => identity(t).names;
 
 /** One song whatever the version: "12 to 12 (Clean)" and "12 to 12 (Quick Hit Clean)" by the same lead artist are the same song. */
 export function songKey(track: Pick<Track, "title" | "artist">): string {
-  const title = norm(track.title.replace(/\([^)]*\)|\[[^\]]*\]/g, " ")) || norm(track.title);
-  return `${artistNames(track)[0] ?? ""}|${title}`;
+  return identity(track).key;
 }
 
 /** Whether the two songs share a credited artist. */
-function sharesArtist(a: Pick<Track, "artist">, b: Pick<Track, "artist">): boolean {
+function sharesArtist(a: Pick<Track, "title" | "artist">, b: Pick<Track, "title" | "artist">): boolean {
   const names = new Set(artistNames(a));
   return artistNames(b).some((name) => names.has(name));
 }
@@ -138,10 +153,12 @@ export function radioCandidates(seed: Track, library: readonly Track[], options:
   const seedGenres = genreSets(seed).genres;
   // Songs already had, in any version: the seed, and everything played or queued.
   const had = new Set([songKey(seed), ...(options.exclude ? library.filter((t) => options.exclude!.has(t.id)).map(songKey) : [])]);
+  // A holiday seed need not say Christmas in its title to belong with the songs that do.
+  const christmasSeed = CHRISTMAS.test(seed.title) || seedGenres.has("Holiday");
   const out: RadioCandidate[] = [];
   for (const track of tracks) {
     if (track.id === seed.id || options.exclude?.has(track.id) || had.has(songKey(track))) continue;
-    if (CHRISTMAS.test(track.title) && !CHRISTMAS.test(seed.title)) continue;
+    if (!christmasSeed && CHRISTMAS.test(track.title)) continue;
     const sameArtist = sharesArtist(seed, track);
     const related = sameArtist || artistNames(track).some((name) => similar.has(name));
     // When the seed's genre is known, tempo and energy alone never let another genre in.
@@ -177,19 +194,24 @@ export function radioProfile(seedEnergy: number | null): ProfileId {
  */
 export function enforceArtistSpacing<T extends { artist: string }>(items: readonly T[], tail: readonly { artist: string }[] = [], maxRun = RADIO_MAX_ARTIST_RUN): T[] {
   const out: T[] = [];
-  const recent = tail.map(artistKey);
+  // Every artist a credit names counts, so "X" and "X ft Y" are one run; a credit that names nobody is compared whole.
+  const namesOf = (item: { artist: string }) => {
+    const names = splitArtists(item.artist).map(norm).filter(Boolean);
+    return names.length > 0 ? names : [artistKey(item)];
+  };
+  const recent = tail.map(namesOf);
   const pending = [...items];
-  const runWith = (key: string) => {
+  const runWith = (name: string) => {
     let run = 0;
-    for (let i = recent.length - 1; i >= 0 && recent[i] === key; i--) run++;
+    for (let i = recent.length - 1; i >= 0 && recent[i].includes(name); i--) run++;
     return run;
   };
   while (pending.length > 0) {
-    const index = pending.findIndex((item) => runWith(artistKey(item)) < maxRun);
+    const index = pending.findIndex((item) => namesOf(item).every((name) => runWith(name) < maxRun));
     if (index === -1) break; // everything left would break the rule
     const [item] = pending.splice(index, 1);
     out.push(item);
-    recent.push(artistKey(item));
+    recent.push(namesOf(item));
   }
   return out;
 }
