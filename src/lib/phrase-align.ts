@@ -1,9 +1,9 @@
 /**
  * Planner-facing helpers over a song map (song-map.ts): where in a bar is
- * the playhead, which bar line or phrase boundary is nearest a target, and
- * where to start the incoming track so that BOTH tracks sit on the same
- * beat of the bar when the transition begins — the "bar/phrase matching" a
- * DJ does, instead of the beat-level alignment snapToBeatGrid gives.
+ * the playhead, which bar line is nearest a target, and where to start the
+ * incoming track so that BOTH tracks sit on the same beat of the bar when the
+ * transition begins — the "bar matching" a DJ does, instead of the beat-level
+ * alignment snapToBeatGrid gives.
  *
  * Everything here is pure and returns null when the song map can't support
  * the answer, so callers fall back to the beat grid unchanged.

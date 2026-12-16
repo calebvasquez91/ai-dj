@@ -482,7 +482,7 @@ export function extendBeatGrid(frames: number[], periodFrames: number, numFrames
  * extendBeatGrid always leaves a grid beat within one period of 0, so the first test alone would pass by chance for
  * about one track in eight that really starts with a lead-in.
  */
-function audioStartsOnGrid(features: SpectralFeatures, tracked: number[], extended: number[], periodFrames: number): boolean {
+export function audioStartsOnGrid(features: SpectralFeatures, tracked: number[], extended: number[], periodFrames: number): boolean {
   if (frameToSec(extended[0], features) > START_ALIGN_SEC) return false;
   if (tracked[0] > 2.5 * periodFrames) return false;
   const head = Math.min(features.numFrames, Math.max(2, Math.round(0.1 * features.frameRateHz)));

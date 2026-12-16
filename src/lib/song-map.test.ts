@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   buildSongMap,
   decimate,
+  audioStartsOnGrid,
   extendBeatGrid,
   fft,
   fillBeatGaps,
   isPhraseGridTrustworthy,
   type SongMap,
+  type SpectralFeatures,
 } from "./song-map";
 import { fMeasure, renderSynthSong, type SynthSection } from "./song-map.fixtures";
 
@@ -233,6 +235,9 @@ describe("buildSongMap on low sample rates", () => {
       expect(map!.beats.every(Number.isFinite)).toBe(true);
       expect(map!.downbeats.every(Number.isFinite)).toBe(true);
       expect(Number.isFinite(map!.downbeatConfidence)).toBe(true);
+      // the band levels only feed the phrases and sections, so these are what a bad level would break
+      expect(Number.isFinite(map!.phrases.confidence)).toBe(true);
+      expect(map!.sections.every((s) => Number.isFinite(s.energy) && Number.isFinite(s.confidence))).toBe(true);
       expect(fMeasure(map!.beats, song.truth.beats, 0.07).f).toBeGreaterThan(0.9);
     });
   }
@@ -248,4 +253,31 @@ describe("buildSongMap with a lead-in before bar 1", () => {
       expect(fMeasure(map!.downbeats, song.truth.downbeats, 0.07).f).toBeGreaterThan(0.85);
     });
   }
+});
+
+describe("audioStartsOnGrid", () => {
+  // 100 frames a second, 10 s of audio, one beat every 50 frames
+  const features = (silentFrames = 0) =>
+    ({
+      frameRateHz: 100,
+      frameOffsetSec: 0.023,
+      numFrames: 1000,
+      rms: Float32Array.from({ length: 1000 }, (_, t) => (t < silentFrames ? 0 : 0.2)),
+    }) as unknown as SpectralFeatures;
+
+  it("is true when the audio is sounding and a tracked grid begins at t=0", () => {
+    expect(audioStartsOnGrid(features(), [0, 50, 100], [0, 50, 100], 50)).toBe(true);
+  });
+
+  it("is false over silence at the start, even with a grid beat at t=0", () => {
+    expect(audioStartsOnGrid(features(30), [100, 150], [0, 50, 100, 150], 50)).toBe(false);
+  });
+
+  it("is false when the first tracked beat is far into the audio", () => {
+    expect(audioStartsOnGrid(features(), [200, 250], [0, 50, 100, 150, 200, 250], 50)).toBe(false);
+  });
+
+  it("is false when no grid beat is near t=0", () => {
+    expect(audioStartsOnGrid(features(), [10, 60], [10, 60], 50)).toBe(false);
+  });
 });
