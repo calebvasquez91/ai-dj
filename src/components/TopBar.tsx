@@ -203,7 +203,7 @@ export function TopBar() {
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const desktop = useIsDesktop();
   const phone = useIsPhone();
-  const playTrackList = useStore((s) => s.playTrackList);
+  const playSong = useStore((s) => s.playSong);
   const localLibrary = useStore((s) => s.localLibrary);
   const playlists = useStore((s) => s.playlists);
   const fxLibrary = useStore((s) => s.fxLibrary);
@@ -436,7 +436,7 @@ export function TopBar() {
   function selectRow(row: Row) {
     switch (row.kind) {
       case "track":
-        playTrackList(row.tracks, row.tracks.indexOf(row.track));
+        playSong(row.track);
         dismissAfterChoice();
         break;
       case "playlist":

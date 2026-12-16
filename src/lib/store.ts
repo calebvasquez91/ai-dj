@@ -154,6 +154,8 @@ interface PlayerState {
   radioNotice: RadioNotice | null;
   /** Starts a radio from a song: it plays, and songs that go with it queue behind it and keep coming. Does nothing while SEED_RADIO_ENABLED is off. */
   startRadio: (seed: Track) => void;
+  /** One song picked on its own (from search): it plays from the start and the radio queues songs that go with it, never the other search results. */
+  playSong: (track: Track) => void;
   /** The previous shuffle session's opening batch ids — nudges a fresh session's very first pick away from repeating the same start, without hard-excluding it. */
   recentShuffleOpeningIds: string[];
   /** id of the track requestAiNextPick last moved to the front of the queue — null whenever no AI pick is active (shuffle off, or the pick hasn't resolved yet). Drives the "AI Pick" badge in QueuePanel. */
@@ -530,16 +532,27 @@ async function runRadio(seed: Track, get: () => PlayerState, set: (partial: Part
       radioStartGuard.on = false;
     }
   }
+  const batch = (similarArtists: string[]) => {
+    const s = get();
+    return nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
+  };
+  const noticeFor = (enough: boolean, similarArtists: string[]) => (enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) });
+  // Queue at once, so there is something to skip to; the similar artists refine it when they arrive.
+  const first = batch([]);
+  const session = { seedId: seed.id, playedIds: [], similarArtists: [] };
+  set({ queue: first.tracks, radioSession: session, radioNotice: noticeFor(first.enough, []), shuffleSession: null });
+
   const similarArtists = await fetchSimilarArtists(seed.artist);
   const s = get();
-  if (s.currentTrack?.id !== seed.id) return; // the person moved on while the artists were being looked up
-  const { tracks, enough } = nextRadioBatch(seed, s.localLibrary, { factsOf: radioFactsOf(s.trackAnalysis), similarArtists, exclude: new Set([seed.id]), genreFlow: useGenreTransitions.getState().settings.enabled }, [seed], RADIO_BATCH);
-  set({
-    queue: tracks,
-    radioSession: { seedId: seed.id, playedIds: [], similarArtists },
-    radioNotice: enough ? null : { seedId: seed.id, seedArtist: seed.artist, discover: similarArtists.slice(0, 5) },
-    shuffleSession: null,
-  });
+  // A different radio, or none: the person moved on.
+  if (similarArtists.length === 0 || s.radioSession?.seedId !== seed.id) return;
+  if (s.radioSession === session && s.currentTrack?.id === seed.id && s.queue === first.tracks) {
+    const refined = batch(similarArtists);
+    set({ queue: refined.tracks, radioSession: { ...session, similarArtists }, radioNotice: noticeFor(refined.enough, similarArtists) });
+  } else {
+    // The queue has been changed or played from since: keep it, and use the artists for later top-ups.
+    set({ radioSession: { ...s.radioSession, similarArtists }, radioNotice: s.radioNotice && { ...s.radioNotice, discover: similarArtists.slice(0, 5) } });
+  }
 }
 export const useStore = create<PlayerState>()(
   (set, get) => ({
@@ -689,6 +702,16 @@ export const useStore = create<PlayerState>()(
         // One song played on its own, from no playlist or list: the DJ keeps going with songs that go with it (seed radio), but only when the person has switched
         // that on in Settings. The "Radio" button on a song starts one whatever this setting says.
         if (SEED_RADIO_ENABLED && !radioStartGuard.on && isLoneSongPlay(tracks, sourcePlaylistId) && tracks[startIndex] && autoRadioOn()) get().startRadio(tracks[startIndex]);
+      },
+
+      playSong: (track) => {
+        radioStartGuard.on = true;
+        try {
+          get().playTrackList([track], 0);
+        } finally {
+          radioStartGuard.on = false;
+        }
+        get().startRadio(track);
       },
 
       startRadio: (seed) => {

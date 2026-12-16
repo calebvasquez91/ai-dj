@@ -121,4 +121,16 @@ describe("seed radio in the store (SEED_RADIO_ENABLED on)", () => {
     expect(s.radioNotice?.discover).toEqual(["artist 3"]);
     expect(s.queue.every((t) => t.genre === "Pop")).toBe(true);
   });
+
+  it("queues before the similar artists arrive, and keeps a change made while waiting", async () => {
+    useStore.setState({ localLibrary: library });
+    useStore.getState().playSong(library[0]);
+    expect(useStore.getState().queue.length).toBeGreaterThanOrEqual(RADIO_MIN_AHEAD);
+    const added = song({ id: "added" });
+    useStore.getState().enqueue(added);
+    await flush();
+    const s = useStore.getState();
+    expect(s.queue.at(-1)?.id).toBe("added");
+    expect(s.radioSession?.similarArtists).toEqual(["artist 3"]);
+  });
 });

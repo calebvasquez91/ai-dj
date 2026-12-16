@@ -22,13 +22,17 @@ export function TrackGrid({
   onRemove,
   selectedIds,
   onToggleSelect,
+  singleSongs = false,
 }: {
+  /** The tracks are search matches: a click plays that song and a radio of songs like it, not the rest of the matches. */
+  singleSongs?: boolean;
   tracks: Track[];
   onRemove?: (trackId: string) => void;
   selectedIds?: Set<string>;
   onToggleSelect?: (trackId: string) => void;
 }) {
   const playTrackList = useStore((s) => s.playTrackList);
+  const playSong = useStore((s) => s.playSong);
   const currentTrackId = useStore((s) => s.currentTrack?.id);
   const isPlaying = useStore((s) => s.isPlaying);
   const togglePlay = useStore((s) => s.togglePlay);
@@ -50,9 +54,11 @@ export function TrackGrid({
     (trackId: string) => {
       const list = tracksRef.current;
       const index = list.findIndex((t) => t.id === trackId);
-      if (index >= 0) playTrackList(list, index);
+      if (index < 0) return;
+      if (singleSongs) playSong(list[index]);
+      else playTrackList(list, index);
     },
-    [playTrackList]
+    [playTrackList, playSong, singleSongs]
   );
 
   return (
