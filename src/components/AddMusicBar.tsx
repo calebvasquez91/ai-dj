@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { searchForAddMusic, type AddMusicResult, type TrackFacts } from "@/lib/addMusicSearch";
 import { listedTempoKey } from "@/lib/fileTagAnalysis";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
@@ -276,7 +277,9 @@ function ResultRow({
           {previewing && <span aria-hidden="true">▶ </span>}
           {track.title}
         </p>
-        <p className="truncate text-xs text-muted">{track.artist}</p>
+        <p className="truncate text-xs text-muted">
+          <ArtistLinks artist={track.artist} />
+        </p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {bpm != null && <span className="rounded-full bg-accent-teal/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-teal">{Math.round(bpm)} BPM</span>}

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { savePlaylistFromTracks } from "@/lib/savePlaylist";
 import { EXAMPLE_REQUESTS, requestCuration, useCurateUi, type CurateResult } from "@/lib/curateClient";
 import { formatTime, formatTotalDuration } from "@/lib/format";
@@ -39,14 +40,17 @@ export function CreateWithDjSheet() {
 
 function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; close: () => void }) {
   const router = useRouter();
-  const [request, setRequest] = useState(initialRequest);
+  // A preview left behind by choosing an artist in it comes back on the next opening, unless that opening asks for something else.
+  const [kept] = useState(() => (initialRequest ? null : useCurateUi.getState().kept));
+  useEffect(() => useCurateUi.getState().keep(null), []);
+  const [request, setRequest] = useState(kept?.request ?? initialRequest);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [question, setQuestion] = useState<string | null>(null);
-  const [result, setResult] = useState<Preview | null>(null);
-  const [removed, setRemoved] = useState<Set<string>>(new Set());
+  const [result, setResult] = useState<Preview | null>(kept?.result ?? null);
+  const [removed, setRemoved] = useState<Set<string>>(kept?.removed ?? new Set());
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -205,7 +209,16 @@ function CreateWithDjBody({ initialRequest, close }: { initialRequest: string; c
                   <span className="w-5 text-right text-xs text-muted">{i + 1}</span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{t.title}</p>
-                    <p className="truncate text-xs text-muted">{t.artist}{t.genre ? ` · ${t.genre}` : ""}</p>
+                    <p className="break-words text-xs text-muted">
+                      <ArtistLinks
+                        artist={t.artist}
+                        onNavigate={() => {
+                          if (result) useCurateUi.getState().keep({ request, result, removed });
+                          close();
+                        }}
+                      />
+                      {t.genre ? ` · ${t.genre}` : ""}
+                    </p>
                   </div>
                   <span className="font-mono text-xs tabular-nums text-muted">{formatTime(t.durationSec)}</span>
                   <button type="button" className="btn-icon text-muted hover:text-accent-pink" aria-label={`Remove ${t.title}`} title="Remove from this playlist" onClick={() => setRemoved((prev) => new Set(prev).add(t.id))}>

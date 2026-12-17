@@ -5,6 +5,7 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "@/lib/store";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import {
   clampPopupToViewport,
   highlightSegments,
@@ -105,6 +106,7 @@ const ResultRow = memo(function ResultRow({
   active,
   onHover,
   onSelect,
+  onNavigate,
 }: {
   id: string;
   row: Row;
@@ -112,6 +114,8 @@ const ResultRow = memo(function ResultRow({
   active: boolean;
   onHover: () => void;
   onSelect: () => void;
+  /** An artist's name in the row was chosen: the panel is done with. */
+  onNavigate: () => void;
 }) {
   let icon: React.ReactNode;
   let primary: React.ReactNode;
@@ -119,7 +123,7 @@ const ResultRow = memo(function ResultRow({
   if (row.kind === "track") {
     icon = <TrackThumbnail thumbnailUrl={row.track.thumbnailUrl} title={row.track.title} size={36} />;
     primary = <Highlighted text={row.track.title} query={query} />;
-    secondary = <Highlighted text={row.track.artist || "Unknown artist"} query={query} />;
+    secondary = <ArtistLinks artist={row.track.artist} renderText={(text) => <Highlighted text={text} query={query} />} onNavigate={onNavigate} />;
   } else if (row.kind === "playlist") {
     icon = (
       <span className="w-9 h-9 rounded-lg bg-surface-hover flex items-center justify-center text-accent-purple shrink-0">
@@ -658,6 +662,7 @@ export function TopBar() {
                     active={i === safeActive}
                     onHover={() => setActiveIndex(i)}
                     onSelect={() => selectRow(row)}
+                    onNavigate={dismissAfterChoice}
                   />
                 </div>
               ))

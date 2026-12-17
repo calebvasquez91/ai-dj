@@ -16,6 +16,7 @@ import { TrackThumbnail } from "@/components/TrackThumbnail";
 import { AddMusicBar } from "@/components/AddMusicBar";
 import { UploadSongsButton } from "@/components/UploadSongsButton";
 import { GenreBadge } from "@/components/GenreBadge";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { useGenreClient } from "@/lib/genreClient";
 
 /**
@@ -239,7 +240,9 @@ function PlaylistContent() {
                 />
                 <div className="min-w-0 flex-1 basis-32">
                   <p className="text-sm font-medium break-words line-clamp-2">{track.title}</p>
-                  <p className="text-xs text-muted break-words line-clamp-1">{track.artist}</p>
+                  <p className="text-xs text-muted break-words">
+                    <ArtistLinks artist={track.artist} />
+                  </p>
                   <GenreBadge track={track} />
                   {analyzingTrackIds.has(track.id) && (
                     <p className="text-[10px] font-medium text-accent-purple" aria-live="polite">

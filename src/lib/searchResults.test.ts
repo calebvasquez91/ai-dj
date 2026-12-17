@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artistEntries, parseResultsTab, pickTopResult, resultsHref, songsLedByArtist, splitArtists } from "./searchResults";
+import { artistEntries, findArtist, parseResultsTab, pickTopResult, resultsHref, songsLedByArtist, splitArtists } from "./searchResults";
 import { searchArtists } from "./search";
 import type { Playlist, Track } from "@/types/music";
 
@@ -152,5 +152,25 @@ describe("the address of a view of the results", () => {
     const params = new URL(href, "http://x").searchParams;
     expect(params.get("q")).toBe("fat man & scoop");
     expect(params.get("artist")).toBe("Tyler, The Creator");
+  });
+});
+
+describe("findArtist", () => {
+  const entries = artistEntries([track("1", "A", "Tiësto & Drake"), track("2", "B", "tiesto")]);
+
+  it("finds an artist however the name is spelled, with both spellings' songs together", () => {
+    expect(findArtist(entries, "TIESTO")?.tracks.map((t) => t.id)).toEqual(["1", "2"]);
+    expect(findArtist(entries, " drake ")?.name).toBe("Drake");
+  });
+
+  it("shows the spelling most songs use", () => {
+    const [entry] = artistEntries([track("1", "A", "Dr Dre"), track("2", "B", "Dr. Dre"), track("3", "C", "Dr. Dre")]);
+    expect(entry.name).toBe("Dr. Dre");
+    expect(entry.tracks).toHaveLength(3);
+    expect(artistEntries([track("4", "D", "AC DC"), track("5", "E", "AC/DC")])[0].name).toBe("AC/DC");
+  });
+
+  it("is null for someone with no songs here", () => {
+    expect(findArtist(entries, "Nobody")).toBeNull();
   });
 });

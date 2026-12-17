@@ -927,3 +927,44 @@ body {
   .layer-bars span { animation: none; transform: scaleY(0.7); }
   .layer-pulse { animation: none; }
 }
+
+/* ---- Artist names in a credit (components/ArtistLinks): each name is its own link, underlined; what separates them is not. */
+.artist-link {
+  /* Above the row's own play button, which lies under its whole width. Inline, so a long credit wraps and truncates like text; the padding only widens the target. */
+  position: relative;
+  z-index: 2;
+  padding: 0.2rem 0;
+  border-radius: 4px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.artist-link:hover,
+.artist-link:focus-visible {
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.artist-link:focus-visible {
+  outline: 2px solid var(--accent);
+}
+/* Chosen: it shrinks, swells and settles. Only a block can be scaled, so it is one just for the moment. */
+.artist-link[data-popping] {
+  display: inline-block;
+  padding: 0;
+  color: var(--accent);
+  animation: artist-pop 240ms ease-out;
+}
+@keyframes artist-pop {
+  35% {
+    transform: scale(0.8);
+  }
+  70% {
+    transform: scale(1.15);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .artist-link[data-popping] {
+    animation: none;
+  }
+}

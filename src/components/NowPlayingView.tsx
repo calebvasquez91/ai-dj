@@ -1,5 +1,6 @@
 "use client";
 
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useStore } from "@/lib/store";
@@ -193,8 +194,8 @@ export function NowPlayingView() {
               <p className="text-xl sm:text-2xl font-bold break-words line-clamp-2 transition-colors duration-1000">
                 {currentTrack.title}
               </p>
-              <p className="text-base text-muted break-words line-clamp-2 transition-colors duration-1000">
-                {currentTrack.artist}
+              <p className="text-base text-muted break-words transition-colors duration-1000">
+                <ArtistLinks artist={currentTrack.artist} />
               </p>
               <div className="mt-1.5 flex justify-center">
                 <GenreBadge track={currentTrack} addWhenEmpty />

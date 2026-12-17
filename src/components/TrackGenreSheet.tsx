@@ -1,5 +1,6 @@
 "use client";
 
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { useGenreClient } from "@/lib/genreClient";
@@ -50,7 +51,9 @@ export function TrackGenreSheetHost() {
       {track && (
         <div className="flex flex-col gap-4 p-4">
           <div className="flex flex-col gap-1.5">
-            <Text variant="caption">{track.artist}</Text>
+            <Text variant="caption">
+              <ArtistLinks artist={track.artist} onNavigate={() => { setPicking(false); close(); }} />
+            </Text>
             {chips.genres.length > 0 ? (
               <ul className="flex flex-wrap gap-1.5" aria-label="Genres">
                 {chips.genres.map((g) => (

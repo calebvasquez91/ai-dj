@@ -1,5 +1,6 @@
 // What the Search page shows besides the plain list of songs: the artists behind the songs (a credit like "Kendrick Lamar ft Ink, Roddy Ricch & Sam Dew" is three artists),
 // and which single result to feature at the top. Pure, so it is tested; the page itself is components/SearchResultsView.tsx.
+import { artistKey, splitArtists } from "@/lib/artistCredit";
 import { tokenizeQuery } from "@/lib/search";
 import type { Playlist, Track } from "@/types/music";
 
@@ -9,96 +10,36 @@ export interface ArtistEntry {
   tracks: Track[];
 }
 
-/** Names that contain a separator but are one artist; kept whole when a credit is split. Lower case. */
-const WHOLE_NAMES = [
-  "tyler, the creator",
-  "earth, wind & fire",
-  "earth, wind and fire",
-  "simon & garfunkel",
-  "hall & oates",
-  "mumford & sons",
-  "florence + the machine",
-  "crosby, stills & nash",
-  "gladys knight & the pips",
-  "kool & the gang",
-  "brooks & dunn",
-  "the mamas & the papas",
-  "wisin & yandel",
-  "wisin y yandel",
-  "zion & lennox",
-  "zion y lennox",
-  "jowell & randy",
-  "alexis & fido",
-  "alexis y fido",
-  "baby rasta & gringo",
-  "baby rasta y gringo",
-  "chase & status",
-  "chase and status",
-  "above & beyond",
-  "years & years",
-  "dimitri vegas & like mike",
-  "tegan and sara",
-  "ashford & simpson",
-  "sam & dave",
-  "peaches & herb",
-  "big & rich",
-  "marcus & martinus",
-];
+// Where one name in a credit ends and the next begins is decided in one place.
+export { splitArtists };
 
-/** Whether the name at `at` in `text` stands as whole words (not in the middle of a longer word). */
-function isWholeAt(text: string, at: number, length: number): boolean {
-  const letter = /[\p{L}\p{N}]/u;
-  const before = at > 0 ? text[at - 1] : "";
-  const after = at + length < text.length ? text[at + length] : "";
-  return !(before && letter.test(before)) && !(after && letter.test(after));
+/** The spelling most songs use; of two used equally, the one with its punctuation ("AC/DC" over "AC DC"), else the first seen. */
+function usualSpelling(spellings: ReadonlyMap<string, number>): string {
+  const marks = (name: string) => name.replace(/[\p{L}\p{N}\s]/gu, "").length;
+  return [...spellings].reduce((best, next) => (next[1] > best[1] || (next[1] === best[1] && marks(next[0]) > marks(best[0])) ? next : best))[0];
 }
 
-/** What separates the artists of a credit: "ft", "feat", "featuring", "with", "vs", "x" and the Spanish "y" between words, "&", "and", and commas. */
-const SEPARATOR = /\s+(?:ft\.?|feat\.?|featuring|with|vs\.?|x|y)\s+|\s*&\s*|\s+and\s+|\s*,\s*/i;
-
-/** The artists named in a credit, each once, in the order given ("A ft B & C" gives A, B and C). An empty or unknown credit gives none. */
-export function splitArtists(credit: string): string[] {
-  // Some files carry "Artist - Title" in the artist field: only what comes before the dash is the artist.
-  const text = credit.trim().split(/\s+[-–—]\s+/)[0].trim();
-  if (!text) return [];
-  const lower = text.toLowerCase();
-  // The names that are kept whole are cut out first; what lies between them is split at the separators.
-  const spans = WHOLE_NAMES.map((name) => ({ at: lower.indexOf(name), length: name.length }))
-    .filter((span) => span.at >= 0 && isWholeAt(lower, span.at, span.length))
-    .sort((a, b) => a.at - b.at);
-  const parts: string[] = [];
-  let position = 0;
-  for (const span of spans) {
-    if (span.at < position) continue; // overlaps one already taken
-    parts.push(...text.slice(position, span.at).split(SEPARATOR), text.slice(span.at, span.at + span.length));
-    position = span.at + span.length;
-  }
-  parts.push(...text.slice(position).split(SEPARATOR));
-
-  const seen = new Set<string>();
-  const names: string[] = [];
-  for (const part of parts) {
-    const name = part.trim();
-    const key = name.toLowerCase();
-    if (!name || key === "unknown artist" || seen.has(key)) continue;
-    seen.add(key);
-    names.push(name);
-  }
-  return names;
-}
-
-/** Every artist in the library with the songs they are on, most songs first (ties by name). */
+/** Every artist in the library with the songs they are on, most songs first (ties by name). Spellings of one name are one artist, shown as most often written. */
 export function artistEntries(tracks: readonly Track[]): ArtistEntry[] {
-  const byKey = new Map<string, ArtistEntry>();
+  const byKey = new Map<string, { tracks: Track[]; spellings: Map<string, number> }>();
   for (const track of tracks) {
     for (const name of splitArtists(track.artist)) {
-      const key = name.toLowerCase();
-      const entry = byKey.get(key);
-      if (entry) entry.tracks.push(track);
-      else byKey.set(key, { name, tracks: [track] });
+      const key = artistKey(name);
+      let entry = byKey.get(key);
+      if (!entry) byKey.set(key, (entry = { tracks: [], spellings: new Map() }));
+      entry.tracks.push(track);
+      entry.spellings.set(name, (entry.spellings.get(name) ?? 0) + 1);
     }
   }
-  return [...byKey.values()].sort((a, b) => b.tracks.length - a.tracks.length || a.name.localeCompare(b.name));
+  return [...byKey.values()]
+    .map((entry) => ({ name: usualSpelling(entry.spellings), tracks: entry.tracks }))
+    .sort((a, b) => b.tracks.length - a.tracks.length || a.name.localeCompare(b.name));
+}
+
+/** The artist called `name`, however it is spelled there, or null when the library has none of their songs. */
+export function findArtist(entries: readonly ArtistEntry[], name: string): ArtistEntry | null {
+  const key = artistKey(name);
+  return entries.find((entry) => artistKey(entry.name) === key) ?? null;
 }
 
 /** The songs with the ones by `artist` first (each group keeps its own order), so a search for an artist leads with that artist's songs rather than songs that merely mention the name. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useGenreClient } from "@/lib/genreClient";
@@ -90,10 +91,14 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
           <div className="flex items-center gap-3">
             <CoverArt src={track.thumbnailUrl} title={track.title} size={48} />
             <div className="min-w-0">
-              <Text variant="secondary" className="truncate">
-                {picking ? track.title : track.artist || "Unknown artist"}
+              <Text variant="secondary" className="break-words">
+                {picking ? track.title : <ArtistLinks artist={track.artist} onNavigate={closeSheet} />}
               </Text>
-              {picking && <Text variant="caption" className="truncate">{track.artist || "Unknown artist"}</Text>}
+              {picking && (
+                <Text variant="caption" className="break-words">
+                  <ArtistLinks artist={track.artist} onNavigate={closeSheet} />
+                </Text>
+              )}
             </div>
           </div>
 

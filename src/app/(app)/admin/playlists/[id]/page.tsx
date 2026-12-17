@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
@@ -71,7 +72,10 @@ export default async function AdminPlaylistPage({ params }: { params: Promise<{ 
                 <span className="w-6 shrink-0 text-right text-xs text-muted">{i + 1}</span>
                 <span className="min-w-0 flex-1 break-words">
                   {track.title}
-                  <span className="text-muted"> · {track.artist}</span>
+                  <span className="text-muted">
+                    {" · "}
+                    <ArtistLinks artist={track.artist} />
+                  </span>
                 </span>
                 <span className="shrink-0 text-xs text-muted">{clock(track.durationSec)}</span>
                 <AdminRemoveFromPlaylist playlistId={playlist.id} trackId={track.id} title={track.title} playlistName={playlist.name} />

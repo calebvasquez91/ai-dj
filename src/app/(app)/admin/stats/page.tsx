@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { notFound } from "next/navigation";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
 import { formatDuration, parseDays } from "@/lib/playStats";
@@ -24,7 +25,7 @@ function Chip({ to, active, children }: { to: string; active: boolean; children:
   );
 }
 
-function Bars({ title, rows, empty, ids }: { title: string; rows: Entry[]; empty: string; ids?: boolean }) {
+function Bars({ title, rows, empty, ids, songs }: { title: string; rows: Entry[]; empty: string; ids?: boolean; /** The second line of each row is a song's artist credit. */ songs?: boolean }) {
   const max = Math.max(1, ...rows.map((r) => r.seconds));
   return (
     <section className="card p-4 flex flex-col gap-3" aria-label={title}>
@@ -39,7 +40,12 @@ function Bars({ title, rows, empty, ids }: { title: string; rows: Entry[]; empty
                 <span className="min-w-0 break-words">
                   {ids ? <span className="text-muted mr-1">{i + 1}.</span> : null}
                   {r.label}
-                  {r.sub ? <span className="text-muted"> · {r.sub}</span> : null}
+                  {r.sub ? (
+                    <span className="text-muted">
+                      {" · "}
+                      {songs ? <ArtistLinks artist={r.sub} /> : r.sub}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="shrink-0 font-semibold">{formatDuration(r.seconds)}</span>
               </div>
@@ -118,7 +124,7 @@ export default async function ListeningStatsPage({ searchParams }: { searchParam
           <Bars title="Hours by account" rows={result.report.accounts} empty="Nothing has been played in this period." />
           <Bars title="Hours by genre" rows={result.report.genres} empty="Nothing has been played in this period." />
           <Bars title="Playlists with the most playtime" rows={result.report.playlists} empty="No playlist has been played in this period." ids />
-          <Bars title="Songs with the most playtime" rows={result.report.songs} empty="Nothing has been played in this period." ids />
+          <Bars title="Songs with the most playtime" rows={result.report.songs} empty="Nothing has been played in this period." ids songs />
         </>
       )}
     </div>

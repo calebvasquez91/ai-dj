@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { formatRelativeTime, isRecentlyAdded } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { AddToPlaylistButton } from "@/components/AddToPlaylistButton";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
 import { LikeButton } from "@/components/LikeButton";
@@ -169,8 +170,9 @@ const TrackCard = memo(function TrackCard({
       <p className="mt-2 text-sm font-medium truncate" title={track.title}>
         {track.title}
       </p>
-      <p className="text-xs text-muted truncate">
-        {track.artist} · {formatRelativeTime(track.addedAt, now)}
+      <p className="text-xs text-muted break-words">
+        {/* While songs are being picked, a tap anywhere on the card picks it, so the names are not links then. */}
+        {selectMode ? track.artist || "Unknown artist" : <ArtistLinks artist={track.artist} />} · <span className="whitespace-nowrap">{formatRelativeTime(track.addedAt, now)}</span>
       </p>
       <div className="mt-0.5 min-h-4"><GenreBadge track={track} /></div>
 

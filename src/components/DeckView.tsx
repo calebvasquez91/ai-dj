@@ -1,5 +1,6 @@
 "use client";
 
+import { ArtistLinks } from "@/components/ArtistLinks";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { camelotCompatibility, planArgsFromState, planTransition, type DjSetMode } from "@/lib/mix-engine";
@@ -178,7 +179,9 @@ function DeckCard({
           <TrackThumbnail thumbnailUrl={track.thumbnailUrl} title={track.title} size={36} />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium truncate">{track.title}</p>
-            <p className="text-xs text-muted truncate">{track.artist}</p>
+            <p className="text-xs text-muted break-words">
+              <ArtistLinks artist={track.artist} />
+            </p>
           </div>
         </div>
       </div>
