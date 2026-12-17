@@ -178,7 +178,7 @@ export const transitions: TransitionEntry[] = [
     id: "reverse-tail",
     name: "Reverse Tail",
     category: "reverse",
-    description: "Reverses the outgoing track's own last few bars — real, reversed audio, not an effect trick — building anticipation into the handoff, a classic jungle/dubstep rewind gesture.",
+    description: "Reverses the outgoing track's own last bar — real, reversed audio, not an effect trick — building anticipation into the handoff, a classic jungle/dubstep rewind gesture.",
     idealBpmDeltaMax: Infinity,
     idealGenres: ["dnb", "dubstep"],
     executable: true,

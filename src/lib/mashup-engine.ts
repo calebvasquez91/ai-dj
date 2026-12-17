@@ -1,6 +1,6 @@
 /**
  * Matched-mashup decision logic: given a confidently-analyzed, harmonically
- * compatible, tempo-close track pair, plans an extended (16-32 bar) overlap
+ * compatible, tempo-close track pair, plans an extended (8-16 bar) overlap
  * where the incoming track plays tempo/key-matched over the outgoing one —
  * a distinct "special moment" the auto-DJ can opportunistically reach for,
  * not just another quick-transition entry. Pure decision logic, no audio —
@@ -14,6 +14,7 @@ import {
   bestTempoRatio,
   camelotCompatibility,
   snapToBeatGrid,
+  MAX_ACTIVE_PLAY_SEC,
   MIN_KEY_CONFIDENCE_FOR_SCORING,
   MIN_TEMPO_CONFIDENCE_FOR_TRUST,
 } from "@/lib/mix-engine";
@@ -29,8 +30,25 @@ import type { Track } from "@/types/music";
  */
 export const MASHUP_MAX_TEMPO_DELTA = 0.2;
 
-export const MASHUP_MIN_BARS = 16;
-export const MASHUP_MAX_BARS = 32;
+export const MASHUP_MIN_BARS = 8;
+export const MASHUP_MAX_BARS = 16;
+
+/** The fewest bars over which the incoming song goes back to its own tempo and pitch, so that a short mashup does not swoop. */
+export const MASHUP_RETURN_BARS = 4;
+
+/** How far through a mashup (0-1) the incoming song starts going back to its own tempo and pitch, as the first song leaves: the last 30%, or more (up to half) to make MASHUP_RETURN_BARS bars. */
+export function mashupReturnStartRatio(barsCount: number): number {
+  return 1 - Math.min(0.5, Math.max(0.3, MASHUP_RETURN_BARS / barsCount));
+}
+
+/**
+ * Whether a planned mashup starts now: when it fits in what is left of the file. A song longer than the active-play cap is cut at the cap instead, so there it
+ * has to fit before the cap, for songs up to two mashup lengths longer than the cap (the songs that could have one when mashups were twice as long).
+ */
+export function mashupDue(currentSec: number, durationSec: number, mashupSec: number): boolean {
+  if (durationSec - currentSec <= mashupSec) return true;
+  return durationSec <= MAX_ACTIVE_PLAY_SEC + 2 * mashupSec && MAX_ACTIVE_PLAY_SEC - currentSec <= mashupSec;
+}
 
 /** Minimum real time between mashups so it stays an occasional highlight, not the default transition style. */
 export const MASHUP_COOLDOWN_SEC = 240;
