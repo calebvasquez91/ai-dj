@@ -5,7 +5,7 @@ import type { FxSound as PrismaFxSound } from "@/generated/prisma/client";
 import type { FxSound, FxCategory } from "@/types/music";
 import { getStorageBackend } from "@/lib/storage";
 
-const FX_CATEGORIES: FxCategory[] = ["transition", "loop", "effect", "background", "vocal"];
+export const FX_CATEGORIES: FxCategory[] = ["transition", "loop", "effect", "background", "vocal"];
 
 export function isFxCategory(value: unknown): value is FxCategory {
   return typeof value === "string" && (FX_CATEGORIES as string[]).includes(value);
