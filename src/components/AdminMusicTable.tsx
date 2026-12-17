@@ -27,7 +27,7 @@ const COLUMNS: { key: SortKey | "tags"; label: string; sortable: boolean; classN
 const MISSING_LABEL: Record<MissingField, string> = { artist: "artist", title: "song name", genre: "genre" };
 
 /** A cell that shows a value and turns into a box when clicked: Enter or leaving the box saves, Escape cancels. `onSave` returns an error message, or null when it worked. */
-function EditableCell({
+export function EditableCell({
   display,
   initial,
   missing,

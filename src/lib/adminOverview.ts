@@ -7,6 +7,8 @@ export interface AdminOverview {
   feedbackCount: number | null;
   /** Songs in the shared library. */
   songs: number | null;
+  /** FX sounds in the shared FX library. */
+  fxSounds: number | null;
   /** Songs that have a genre. */
   classified: number | null;
   /** Songs waiting for somebody to confirm their genre. */
@@ -27,15 +29,16 @@ async function orNull(read: () => Promise<number>): Promise<number | null> {
 }
 
 export async function loadAdminOverview(): Promise<AdminOverview> {
-  const [feedbackCount, songs, classified, needsReview, playlists, listenedSeconds] = await Promise.all([
+  const [feedbackCount, songs, fxSounds, classified, needsReview, playlists, listenedSeconds] = await Promise.all([
     orNull(() => prisma.feedback.count()),
     orNull(() => prisma.track.count({ where: { source: "local" } })),
+    orNull(() => prisma.fxSound.count()),
     orNull(() => prisma.trackGenre.count({ where: { genre: { not: null } } })),
     orNull(() => prisma.trackGenre.count({ where: { status: "needs-review" } })),
     orNull(() => prisma.playlist.count()),
     totalListenedSeconds(),
   ]);
-  return { feedbackCount, songs, classified, needsReview, playlists, listenedSeconds };
+  return { feedbackCount, songs, fxSounds, classified, needsReview, playlists, listenedSeconds };
 }
 
 /** "1,715 of 3,038 songs have a genre", or a dash when either number could not be read. */

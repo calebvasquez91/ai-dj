@@ -81,6 +81,12 @@ export default async function AdminPage() {
           detail="Every song in one table: artist, name, genre, plays, tags, BPM and key. Search it, and fix whatever is missing for every account."
         />
         <Card
+          href="/admin/fx"
+          title="FX catalog"
+          line={o.fxSounds == null ? "—" : `${o.fxSounds.toLocaleString("en-US")} FX ${o.fxSounds === 1 ? "sound" : "sounds"}`}
+          detail="Every FX sound in one table: play it, and see or edit its kind, length, BPM, key, tags, the playlists it is reserved for and who added it. Delete the ones you do not want."
+        />
+        <Card
           href="/library"
           title="Music library"
           line={o.songs == null ? "—" : `${o.songs.toLocaleString("en-US")} songs`}
