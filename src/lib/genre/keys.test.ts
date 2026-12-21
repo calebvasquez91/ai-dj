@@ -50,6 +50,6 @@ describe("keys stay on the server", () => {
 
   it("the secrets are read only in server-side files", () => {
     const readers = files.filter(([path, text]) => KEYS.some((k) => text.includes(`process.env.${k}`)) && !path.endsWith(".test.ts")).map(([path]) => path);
-    for (const path of readers) expect(path, `${path} reads a secret`).toMatch(/\/(api\/|lib\/genre\/server\.ts|lib\/anthropicJson|lib\/ai-|lib\/chat|lib\/anthropic|lib\/catalog|lib\/mailer)/);
+    for (const path of readers) expect(path, `${path} reads a secret`).toMatch(/\/(api\/|lib\/genre\/server\.ts|lib\/enrich\/(guard|server|tagLlm)\.ts|lib\/anthropicJson|lib\/ai-|lib\/chat|lib\/anthropic|lib\/catalog|lib\/mailer)/);
   });
 });
