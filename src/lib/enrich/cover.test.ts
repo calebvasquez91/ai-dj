@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Jimp } from "jimp";
-import { CoverError, coverPath, imageSize, isCoverHash, processCover, sniffImageFormat } from "./cover";
+import { CoverError, MAX_COVER_PIXELS, MAX_COVER_SIDE, coverPath, imageSize, isCoverHash, processCover, sniffImageFormat } from "./cover";
 
 async function picture(width: number, height: number, type: "image/png" | "image/jpeg" = "image/png"): Promise<Buffer> {
   const img = new Jimp({ width, height, color: 0xff3366ff });
@@ -55,5 +55,15 @@ describe("cover images", () => {
     // A PNG header that claims 20000 x 20000: refused before any decoding is attempted.
     const fake = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]), Buffer.from([0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]), Buffer.alloc(20)]);
     await expect(processCover(fake)).rejects.toThrow(/larger than/);
+  });
+
+  it("refuses a picture with too many pixels in all, even when no side is over the limit", async () => {
+    const dim = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    // As wide as allowed, and tall enough that no side is over the limit but the pixels are.
+    const width = MAX_COVER_SIDE;
+    const height = Math.floor(MAX_COVER_PIXELS / width) + 1;
+    const header = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...dim(width), ...dim(height)];
+    expect(width * height).toBeGreaterThan(MAX_COVER_PIXELS);
+    await expect(processCover(Buffer.concat([Buffer.from(header), Buffer.alloc(20)]))).rejects.toThrow(/too many pixels/);
   });
 });

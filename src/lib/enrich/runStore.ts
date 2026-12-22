@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { recordAuditEvent } from "@/lib/telemetryServer";
 import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, MAX_JOB_ATTEMPTS, STALE_RUNNING_MS } from "@/lib/genre/constants";
 import { gatherEvidence } from "@/lib/enrich/gather";
-import { applyProposals, revertChanges, snapshotOf, type Change } from "@/lib/enrich/library";
+import { ApplyInterrupted, applyProposals, revertChanges, snapshotOf, type Change } from "@/lib/enrich/library";
 import { coverFromRow, metaFromRow, parseJsonArray, prismaLibrary } from "@/lib/enrich/prismaLibrary";
 import { buildProposals, needsEnrichment } from "@/lib/enrich/proposal";
 import { buildServices, coverMaker, gatherDepsFor } from "@/lib/enrich/server";
@@ -361,7 +361,24 @@ export async function applyRun(runId: string, actorId: string): Promise<ApplyRes
   if (run.status === "running") return { ok: false, status: 409, error: "The run is still working through its songs." };
   const items = await prisma.enrichItem.findMany({ where: { runId, groupName: { not: "none" } }, select: { id: true, trackId: true, proposalJson: true } });
   const work = items.map((i) => ({ id: i.id, trackId: i.trackId, proposals: parseProposals(i.proposalJson) })).filter((i) => i.proposals.some((p) => p.decision === "approved" && !p.applied));
-  const outcome = await applyProposals({ lib: prismaLibrary, makeCover: coverMaker() }, work.map((w) => ({ trackId: w.trackId, proposals: w.proposals.filter((p) => !p.applied) })));
+  // Each change is logged BEFORE it is written (and the log row taken back if the write fails), so a failure part-way never leaves a written change without its
+  // audit row and undo data. What was written up to a failure is still saved below (flags, applied time), so "Revert this run" works on a partly applied run
+  // and a second Apply carries on with what is left.
+  const record = async (c: Change) => {
+    const row = await prisma.enrichChange.create({ data: { runId, trackId: c.trackId, field: c.field, oldJson: JSON.stringify(c.old), newJson: JSON.stringify(c.new), actorId }, select: { id: true } });
+    return async () => {
+      await prisma.enrichChange.delete({ where: { id: row.id } });
+    };
+  };
+  let failure: unknown = null;
+  let outcome: { changes: Change[]; skipped: { trackId: string; field: string; reason: string }[] };
+  try {
+    outcome = await applyProposals({ lib: prismaLibrary, makeCover: coverMaker(), record }, work.map((w) => ({ trackId: w.trackId, proposals: w.proposals.filter((p) => !p.applied) })));
+  } catch (err) {
+    if (!(err instanceof ApplyInterrupted)) throw err;
+    failure = err.cause;
+    outcome = { changes: err.outcome.changes, skipped: [] };
+  }
 
   const appliedKey = new Set(outcome.changes.map((c) => `${c.trackId}:${c.field}`));
   const skippedKey = new Map(outcome.skipped.map((s) => [`${s.trackId}:${s.field}`, s.reason]));
@@ -370,14 +387,16 @@ export async function applyRun(runId: string, actorId: string): Promise<ApplyRes
       if (p.decision !== "approved" || p.applied) return p;
       const key = `${w.trackId}:${p.field}`;
       if (appliedKey.has(key)) return { ...p, applied: true };
+      // After a failure the rest were never tried: they stay approved, for the next Apply.
+      if (failure) return p;
       return { ...p, decision: "skipped" as const, note: `not applied: ${skippedKey.get(key) ?? "unknown"}` };
     });
     await prisma.enrichItem.update({ where: { id: w.id }, data: { proposalJson: JSON.stringify(next) } });
   }
-  if (outcome.changes.length > 0) {
-    await prisma.enrichChange.createMany({ data: outcome.changes.map((c) => ({ runId, trackId: c.trackId, field: c.field, oldJson: JSON.stringify(c.old), newJson: JSON.stringify(c.new), actorId })) });
+  if (!failure || outcome.changes.length > 0) {
+    await prisma.enrichRun.update({ where: { id: runId }, data: { ...(failure ? {} : { status: "applied" }), appliedAt: new Date(), appliedBy: actorId, keepUntil: new Date(Date.now() + KEEP_DAYS * DAY_MS) } });
   }
-  await prisma.enrichRun.update({ where: { id: runId }, data: { status: "applied", appliedAt: new Date(), appliedBy: actorId, keepUntil: new Date(Date.now() + KEEP_DAYS * DAY_MS) } });
+  if (failure) throw failure;
   const songs = new Set(outcome.changes.map((c) => c.trackId)).size;
   await recordAuditEvent({ eventType: "metadata_enriched", actorId: actorId === "auto" ? run.createdBy : actorId, deviceId: null, targetId: runId, targetLabel: `${outcome.changes.length} fields on ${songs} songs` });
   return { ok: true, songs, fields: outcome.changes.length, skipped: outcome.skipped };

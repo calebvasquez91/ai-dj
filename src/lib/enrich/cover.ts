@@ -9,9 +9,11 @@ import { Jimp } from "jimp";
 
 export type CoverFormat = "jpeg" | "png" | "gif";
 
-/** The largest picture file accepted, and the largest it may be in pixels per side (a 12 MB PNG can be 10,000 px wide and hold gigabytes decoded). */
+/** The largest picture file accepted, and the largest it may be in pixels per side (a 12 MB PNG can be 10,000 px wide and hold gigabytes decoded), and how many pixels in all. */
 export const MAX_COVER_BYTES = 12 * 1024 * 1024;
-export const MAX_COVER_SIDE = 6000;
+export const MAX_COVER_SIDE = 4000;
+/** Decoded, a picture takes 4 bytes a pixel and is copied twice more when resized: 12 megapixels is about 48 MB, the most a request may spend. */
+export const MAX_COVER_PIXELS = 12_000_000;
 export const MIN_COVER_SIDE = 32;
 export const COVER_SIZE = 600;
 export const THUMB_SIZE = 120;
@@ -68,6 +70,7 @@ export async function processCover(input: Uint8Array): Promise<ProcessedCover> {
   const size = imageSize(input, format);
   if (!size || size.width <= 0 || size.height <= 0) throw new CoverError("The picture could not be read.");
   if (size.width > MAX_COVER_SIDE || size.height > MAX_COVER_SIDE) throw new CoverError(`The picture is larger than ${MAX_COVER_SIDE} px on a side.`);
+  if (size.width * size.height > MAX_COVER_PIXELS) throw new CoverError("The picture has too many pixels (the limit is 12 megapixels).");
   if (size.width < MIN_COVER_SIDE || size.height < MIN_COVER_SIDE) throw new CoverError("The picture is too small to be a cover.");
   try {
     const big = await Jimp.read(Buffer.from(input));

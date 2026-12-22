@@ -110,6 +110,11 @@ export type CoverMaker = (proposal: CoverProposal, trackId: string) => Promise<C
 export interface ApplyDeps {
   lib: EnrichLibrary;
   makeCover: CoverMaker;
+  /**
+   * Called with each change BEFORE it is written, so a change is never in the library without its log row (a failure part-way leaves every written
+   * change logged and revertable). May return a function that takes the log row back out, called if the write then fails.
+   */
+  record?: (change: Change) => Promise<void | (() => Promise<void>)>;
 }
 
 function valueOf(record: LibraryRecord, field: EnrichField): unknown {
@@ -222,6 +227,13 @@ export interface ApplyOutcome {
   skipped: Skipped[];
 }
 
+/** Thrown by applyProposals when a write fails part-way: what was written (and logged) up to then, and why it stopped. */
+export class ApplyInterrupted extends Error {
+  constructor(readonly outcome: ApplyOutcome, readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : "The apply stopped part-way.");
+  }
+}
+
 /** Applies the APPROVED proposals of each song. A proposal that is not approved is left alone. Each song is read fresh before each field. */
 export async function applyProposals(deps: ApplyDeps, items: { trackId: string; proposals: FieldProposal[] }[]): Promise<ApplyOutcome> {
   const out: ApplyOutcome = { changes: [], skipped: [] };
@@ -238,7 +250,17 @@ export async function applyProposals(deps: ApplyDeps, items: { trackId: string; 
         out.skipped.push({ trackId: item.trackId, field: proposal.field, reason: planned.skip });
         continue;
       }
-      await deps.lib.apply(item.trackId, planned.patch);
+      try {
+        const undo = await deps.record?.(planned.change);
+        try {
+          await deps.lib.apply(item.trackId, planned.patch);
+        } catch (err) {
+          if (undo) await undo().catch(() => undefined);
+          throw err;
+        }
+      } catch (err) {
+        throw new ApplyInterrupted(out, err);
+      }
       out.changes.push(planned.change);
     }
   }

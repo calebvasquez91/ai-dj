@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Jimp } from "jimp";
 import { gatherEvidence, type GatherDeps } from "./gather";
-import { applyProposals, createMemoryLibrary, revertChanges, snapshotOf, type CoverMaker, type LibraryRecord } from "./library";
+import { ApplyInterrupted, applyProposals, createMemoryLibrary, revertChanges, snapshotOf, type CoverMaker, type LibraryRecord } from "./library";
 import { buildProposals, type MatchFacts } from "./proposal";
 import { isTagWord, isMoodWord } from "./tags";
 import { emptyMeta, record } from "./testKit";
@@ -191,6 +191,40 @@ describe("dry run and revert", () => {
     expect(after.meta?.originalYear).toBeNull();
     expect(after.meta?.album).toBe("Edited Later");
     expect(out.skipped.map((s) => s.field)).toEqual(["album"]);
+    expect(after.genre).toBe(rec.genre);
+  });
+});
+
+describe("a write that fails part-way", () => {
+  it("logs every change before it is written, takes back the log row of the one that failed, and reports what was written", async () => {
+    const rec = record({ artist: "Unknown Artist", tags: ["MyTag"] });
+    const memory = createMemoryLibrary([rec]);
+    const r = await enrich(rec, { match: mbMatch(), lastfm, llm: { moods: ["chill", "sad", "dark"], subgenres: ["trap"] }, caa: await png() });
+    // The third write fails, as a database error would.
+    let writes = 0;
+    const lib = { ...memory, load: memory.load, apply: async (id: string, patch: Parameters<typeof memory.apply>[1]) => { if (++writes === 3) throw new Error("database timeout"); await memory.apply(id, patch); } };
+    const log: { field: string; id: number }[] = [];
+    let nextId = 0;
+    const record_ = async (c: { field: string }) => {
+      const entry = { field: c.field, id: ++nextId };
+      log.push(entry);
+      return async () => {
+        log.splice(log.indexOf(entry), 1);
+      };
+    };
+    const err = await applyProposals({ lib, makeCover, record: record_ }, [{ trackId: "t1", proposals: approveAll(r.proposals) }]).catch((e) => e);
+    expect(err).toBeInstanceOf(ApplyInterrupted);
+    const done = (err as ApplyInterrupted).outcome.changes;
+    expect(done).toHaveLength(2);
+    // Every written change has a log row, and nothing is logged that was not written.
+    expect(log.map((l) => l.field)).toEqual(done.map((c) => c.field));
+    expect(memory.writes).toBe(2);
+    // And what was written can be reverted from those rows.
+    await revertChanges(memory, done);
+    const after = memory.records.get("t1")!;
+    expect(after.artist).toBe("Unknown Artist");
+    expect(after.tags).toEqual(["MyTag"]);
+    expect(after.meta?.album ?? null).toBeNull();
     expect(after.genre).toBe(rec.genre);
   });
 });
