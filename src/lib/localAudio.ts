@@ -1,9 +1,17 @@
 import type { Track } from "@/types/music";
 import { uploadTrack } from "./trackUpload";
 
-function parseFileName(fileName: string): { title: string; artist: string } {
+/**
+ * "Artist - Title" from a file name. A hyphen only separates the two when something says it is not part of a word:
+ * Ne-Yo, T-Pain and Jay-Z are one name each. In order: a hyphen with space on both sides; a hyphen with space on one side;
+ * and, only in a name with no spaces at all ("Artist-Title.mp3"), the first hyphen.
+ */
+export function parseFileName(fileName: string): { title: string; artist: string } {
   const withoutExt = fileName.replace(/\.[^/.]+$/, "");
-  const match = withoutExt.match(/^(.+?)\s*-\s*(.+)$/);
+  const match =
+    withoutExt.match(/^(.+?)\s+-\s+(.+)$/) ??
+    withoutExt.match(/^(.+?)(?:\s+-|-\s+)\s*(.+)$/) ??
+    (/\s/.test(withoutExt) ? null : withoutExt.match(/^(.+?)-(.+)$/));
   if (match) {
     return { artist: match[1].trim(), title: match[2].trim() };
   }
