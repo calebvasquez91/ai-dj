@@ -51,7 +51,7 @@ import { withTimeout } from "@/lib/withTimeout";
 import { voiceCutoffSec, voiceMapFromStem } from "@/lib/voiceMap";
 import { DJ_EQ_ENABLED, GENRE_TRANSITIONS_ENABLED, SCRATCH_ENABLED, STUTTER_ENABLED, SONG_SYNC_ENABLED, STEM_FEATURES_ENABLED, VOCAL_MASHUP_ENABLED } from "@/lib/featureFlags";
 import { genrePlanSkipsSongSync } from "@/lib/genrePlanApply";
-import { ALIGNED_MAX_HOLD_MS, incomingIsLoading, incomingIsReady, MAX_INCOMING_HOLD_MS, NATURAL_END_HOLD_LEAD_SEC, needsEntrySeek, shouldHoldForIncoming, shouldPreloadNext, type IncomingState } from "@/lib/nextTrackPreload";
+import { ALIGNED_MAX_HOLD_MS, incomingIsLoading, incomingIsReady, MAX_INCOMING_HOLD_MS, MIX_NOW_MAX_HOLD_MS, NATURAL_END_HOLD_LEAD_SEC, needsEntrySeek, shouldHoldForIncoming, shouldPreloadNext, type IncomingState } from "@/lib/nextTrackPreload";
 import { playbackUrl } from "@/lib/instrumentalMode";
 import { djHoldsBass, releaseLowCut, runDjEqTick } from "@/lib/djEq";
 import { applySongMove, planSongMove, SONG_MOVE_LABELS } from "@/lib/djSongMoves";
@@ -528,6 +528,8 @@ export function DualDeckStage() {
   const preloadedRef = useRef<{ deckId: DeckId; trackId: string; url: string } | null>(null);
   // When an automatic transition began waiting for that preloaded song to be ready (shouldHoldForIncoming), ms; null when it is not waiting.
   const incomingHoldSinceRef = useRef<number | null>(null);
+  /** The timer of a Mix Now that is waiting for the next song to load; null when none is. */
+  const mixWaitRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const transitionRef = useRef<ActiveTransition | null>(null);
   // Tracks the last mid-track ambience trigger per-track (reset whenever the
   // active track changes) so shouldTriggerAmbience() can enforce a cooldown.
@@ -2202,6 +2204,14 @@ export function DualDeckStage() {
       if (!activeEl || !idleEl || !Number.isFinite(activeEl.duration) || activeEl.duration <= 0) return;
       const insertNeedsIt = insertRef.current?.pair === `${track.id}>${nextTrack.id}` && (insertRef.current.status === "preparing" || insertRef.current.status === "ready");
       if (!insertNeedsIt && !shouldPreloadNext(activeEl.duration - activeEl.currentTime, activeEl.currentTime)) return;
+      loadOnIdleDeck(nextTrack);
+    }
+
+    /** Starts fetching a song on the idle deck, silent and paused; a song already loading there is left alone. */
+    function loadOnIdleDeck(nextTrack: LocalTrack) {
+      const idleId: DeckId = activeDeckRef.current === "A" ? "B" : "A";
+      const idleEl = deckEl(idleId);
+      if (!idleEl) return;
       const url = playUrl(nextTrack);
       const pre = preloadedRef.current;
       if (pre && pre.deckId === idleId && pre.trackId === nextTrack.id && pre.url === url && idleEl.getAttribute("src") === url) return;
@@ -2257,6 +2267,55 @@ export function DualDeckStage() {
       const now = performance.now();
       if (incomingHoldSinceRef.current == null) incomingHoldSinceRef.current = now;
       return shouldHoldForIncoming({ ready, loading: incomingIsLoading(inc.state), remainingSec, windowSec, heldMs: now - incomingHoldSinceRef.current, maxHoldMs });
+    }
+
+    function cancelMixWait() {
+      if (mixWaitRef.current == null) return;
+      clearInterval(mixWaitRef.current);
+      mixWaitRef.current = null;
+      useStore.getState().setMixLoadPending(false);
+    }
+
+    /**
+     * Runs a Mix Now's transition once the next song can play from its entry point. The press can come long before preloadNextTrack has loaded that song
+     * (PRELOAD_LEAD_SEC), and starting anyway fades the playing song out against a deck with nothing to play. Until then the playing song carries on.
+     * The press is dropped if the song, the queue or the mix moves on, or the player is paused; a second press while waiting changes nothing.
+     */
+    function mixWhenIncomingReady(nextTrack: LocalTrack, plan: TransitionPlan, start: () => void) {
+      if (mixWaitRef.current != null) return;
+      // nothing is sounding, so there is nothing to keep going
+      if (!useStore.getState().isPlaying) return start();
+      const fromTrackId = useStore.getState().currentTrack?.id;
+      loadOnIdleDeck(nextTrack);
+      const loaded = incomingStateFor(nextTrack, plan.incomingEntryOffsetSec);
+      if (loaded && incomingIsReady(loaded.state)) return start();
+      const since = performance.now();
+      useStore.getState().setMixLoadPending(true);
+      // the first look is a tick later: right after load() the deck does not say it is fetching yet
+      mixWaitRef.current = setInterval(() => {
+        const s = useStore.getState();
+        const movedOn = s.currentTrack?.id !== fromTrackId || s.queue[0]?.id !== nextTrack.id || !s.isPlaying;
+        if (movedOn || transitionRef.current || mashupRef.current || mashupStartingRef.current || songSyncRef.current || songSyncStartingRef.current) {
+          cancelMixWait();
+          return;
+        }
+        const inc = incomingStateFor(nextTrack, plan.incomingEntryOffsetSec);
+        const activeEl = deckEl(activeDeckRef.current);
+        if (inc && activeEl) {
+          if (needsEntrySeek(inc.state, inc.el.currentTime)) {
+            try {
+              inc.el.currentTime = plan.incomingEntryOffsetSec;
+            } catch {
+              /* the deck is not seekable yet: the next tick tries again */
+            }
+          }
+          const remainingSec = activeEl.duration - activeEl.currentTime;
+          const hold = shouldHoldForIncoming({ ready: incomingIsReady(inc.state), loading: incomingIsLoading(inc.state), remainingSec, windowSec: plan.windowSec, heldMs: performance.now() - since, maxHoldMs: MIX_NOW_MAX_HOLD_MS });
+          if (hold) return;
+        }
+        cancelMixWait();
+        start();
+      }, TICK_INTERVAL_MS);
     }
 
     function startTransition(nextTrack: LocalTrack, plan: TransitionPlan) {
@@ -5414,8 +5473,10 @@ export function DualDeckStage() {
             { currentElapsedSec: activeEl?.currentTime ?? null }
           )
         );
-        applyLearningNudge(track, nextTrack, latest, activeEl?.currentTime ?? null, plan);
-        startTransition(nextTrack, plan);
+        mixWhenIncomingReady(nextTrack, plan, () => {
+          applyLearningNudge(track, nextTrack, useStore.getState(), activeEl?.currentTime ?? null, plan);
+          startTransition(nextTrack, plan);
+        });
       };
       // What Mix Now does when no sound insert can be played: the Song Sync morph (Auto on; a pinned transition, or nothing to morph, keeps the ordinary mix), as it did before inserts.
       const mixWithoutInsert = () => {
@@ -5464,6 +5525,7 @@ export function DualDeckStage() {
       stopOverlayNodes(transitionRef.current?.overlayNodes ?? null);
       stopOverlayNodes(transitionRef.current?.fxOverlayNodes ?? null);
       transitionRef.current = null;
+      cancelMixWait();
       (["A", "B"] as const).forEach((key) => {
         const pending = ambientPauseTimeouts[key];
         if (pending != null) clearTimeout(pending);

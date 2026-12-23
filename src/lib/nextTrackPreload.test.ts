@@ -4,6 +4,7 @@ import {
   ALIGNED_MAX_HOLD_MS,
   MAX_INCOMING_HOLD_MS,
   MIN_HOLD_SLACK_SEC,
+  MIX_NOW_MAX_HOLD_MS,
   NATURAL_END_HOLD_LEAD_SEC,
   NETWORK_LOADING,
   PRELOAD_LEAD_SEC,
@@ -175,5 +176,20 @@ describe("the deck stage never loads the incoming song at the last moment any mo
       expect(at).toBeGreaterThan(autoStart);
       expect(at).toBeLessThan(mixNow);
     }
+  });
+});
+
+describe("a Mix Now before the next song has loaded", () => {
+  const waiting = { ready: false, loading: true, remainingSec: 200, windowSec: 8, maxHoldMs: MIX_NOW_MAX_HOLD_MS };
+
+  it("waits longer than an automatic mix, but not for ever", () => {
+    expect(shouldHoldForIncoming({ ...waiting, heldMs: MAX_INCOMING_HOLD_MS + 1000 })).toBe(true);
+    expect(shouldHoldForIncoming({ ...waiting, heldMs: MIX_NOW_MAX_HOLD_MS })).toBe(false);
+  });
+
+  it("goes through the wait in the deck stage, not straight into the transition", () => {
+    const stage = read("components/DualDeckStage.tsx");
+    const mixNow = stage.slice(stage.indexOf("const ordinaryMixNow = () => {"), stage.indexOf("const mixWithoutInsert = () => {"));
+    expect(mixNow).toContain("mixWhenIncomingReady(nextTrack, plan, () => {");
   });
 });

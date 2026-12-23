@@ -21,6 +21,8 @@ export const NETWORK_LOADING = 2;
 export const MAX_INCOMING_HOLD_MS = 4000;
 /** An aligned start (timed to the playing song's drop or breakdown) waits far less: every moment of delay moves the two songs' drops apart. */
 export const ALIGNED_MAX_HOLD_MS = 1000;
+/** A Mix Now may wait longer: the press can come long before the next song was due to load, and the playing song carries on meanwhile. */
+export const MIX_NOW_MAX_HOLD_MS = 10_000;
 /** It never waits if that would leave less than this (beyond the transition's own window) of the playing song. */
 export const MIN_HOLD_SLACK_SEC = 2;
 /**

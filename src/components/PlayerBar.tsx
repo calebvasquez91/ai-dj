@@ -45,6 +45,7 @@ export function PlayerBar() {
   const isTransitioning = useStore((s) => s.isTransitioning);
   const requestMixNow = useStore((s) => s.requestMixNow);
   const insertMixPending = useStore((s) => s.insertMixPending);
+  const mixLoadPending = useStore((s) => s.mixLoadPending);
   const crossfadeOverrideSec = useStore((s) => s.crossfadeOverrideSec);
   const setCrossfadeOverride = useStore((s) => s.setCrossfadeOverride);
   const toggleQueuePanel = useStore((s) => s.toggleQueuePanel);
@@ -245,6 +246,8 @@ export function PlayerBar() {
           title={
             nextTrackAnalyzing
               ? "Analyzing next track's beat/tempo…"
+              : mixLoadPending
+                ? "Loading the next song. The mix starts as soon as it can play"
               : insertMixPending
                 ? "Lining up a sound mix on the next bar line. Press again to mix right away (M)"
                 : "Beatmatch and mix into the next queued track now (M)"
@@ -258,6 +261,11 @@ export function PlayerBar() {
             <>
               <span className="sm:hidden">…</span>
               <span className="max-sm:hidden">Analyzing…</span>
+            </>
+          ) : mixLoadPending ? (
+            <>
+              <span className="sm:hidden">Load…</span>
+              <span className="max-sm:hidden">Loading…</span>
             </>
           ) : insertMixPending ? (
             <>
