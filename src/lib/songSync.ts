@@ -1,6 +1,6 @@
 /**
  * Song Sync Mode — "Track A morphs into Track B". The playing track's tempo and pitch bend, bar by bar, until they
- * match the incoming track's; only then does a plain two-bar crossfade hand over. No effects, loops or ambient layers
+ * match the incoming track's; only then does a plain one-bar crossfade hand over. No effects, loops or ambient layers
  * are involved (see TRANSITION_FX_ENABLED in syncEngine.ts): just the two songs.
  *
  * Everything here is pure: the plan (how long, how far, which way), the ramps, the crossfade volumes, the rule that
@@ -19,10 +19,9 @@ import type { SongMap, SongSectionLabel } from "@/lib/song-map";
 // ---------------------------------------------------------------------------
 
 /**
- * The volume hand-over lasts this many bars, with one table row per bar (SONG_SYNC_CROSSFADE_STEPS). Two bars: both songs are audible for no more than that (about 4 s at 120 BPM). It was four, which
- * left both songs playing together for 8 s or more.
+ * The volume hand-over lasts this many bars. One bar: both songs are audible for no more than that (about 2 s at 120 BPM). It was four, then two, and both left the two songs playing together too long.
  */
-export const SONG_SYNC_CROSSFADE_BARS = 2;
+export const SONG_SYNC_CROSSFADE_BARS = 1;
 
 /** Beats between the moment an automatic sync starts and the mix-out point, on top of the morph itself: the crossfade. */
 export const SONG_SYNC_TAIL_BEATS = SONG_SYNC_CROSSFADE_BARS * 4;
@@ -205,8 +204,8 @@ export function morphRealSeconds(plan: SongSyncPlan, fromBar: number, toBar: num
 // ---------------------------------------------------------------------------
 
 /**
- * Per bar of the crossfade: A's volume at the start and end of the bar, then B's. The first song goes out faster than the second comes in (A under 0.2 only once B is above 0.9, and silent on the last
- * downbeat), the same shape as lib/mix-engine.ts's quickOutGains, so the loudness stays even and the first song does not hang on under the second.
+ * The crossfade in equal steps (two, so half a bar each): A's volume at the start and end of the step, then B's. The first song goes out faster than the second comes in (A under 0.2 only once B is above 0.9,
+ * and silent on the last downbeat), the same shape as lib/mix-engine.ts's quickOutGains, so the loudness stays even and the first song does not hang on under the second.
  */
 export const SONG_SYNC_CROSSFADE_STEPS: readonly (readonly [number, number, number, number])[] = [
   [1.0, 0.6, 0.0, 0.7],
@@ -214,26 +213,29 @@ export const SONG_SYNC_CROSSFADE_STEPS: readonly (readonly [number, number, numb
 ];
 
 /**
- * How the hand-over is timed at the incoming song's tempo: the crossfade lasts SONG_SYNC_CROSSFADE_BARS bars (`crossfadeSec`), but both songs are audible for no more than `maxOverlapSec` of it, so at a slow
- * tempo the first song plays on alone for `startOffsetSec` and the hand-over (`handOverSec`) still ends where the crossfade ends.
+ * How the hand-over is timed at the incoming song's tempo: the crossfade lasts SONG_SYNC_CROSSFADE_BARS bars, but both songs are audible for no more than `maxOverlapSec` of it, so at a slow tempo the first
+ * song plays on alone for `startOffsetSec` and the hand-over (`handOverSec`) still ends where the crossfade ends. Nor for less than `minOverlapSec`: at a fast tempo the crossfade (`crossfadeSec`) is that
+ * much longer than the bars.
  */
-export function songSyncHandOverTiming(bpmTo: number, maxOverlapSec: number): { crossfadeSec: number; handOverSec: number; startOffsetSec: number } {
-  const crossfadeSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / (bpmTo > 0 ? bpmTo : 120);
-  const handOverSec = Math.min(crossfadeSec, maxOverlapSec);
+export function songSyncHandOverTiming(bpmTo: number, maxOverlapSec: number, minOverlapSec: number): { crossfadeSec: number; handOverSec: number; startOffsetSec: number } {
+  const barsSec = (SONG_SYNC_CROSSFADE_BARS * 4 * 60) / (bpmTo > 0 ? bpmTo : 120);
+  const handOverSec = Math.max(minOverlapSec, Math.min(barsSec, maxOverlapSec));
+  const crossfadeSec = Math.max(barsSec, handOverSec);
   return { crossfadeSec, handOverSec, startOffsetSec: crossfadeSec - handOverSec };
 }
 
-/** Both volumes `barsIn` bars (0 to SONG_SYNC_CROSSFADE_BARS) into the crossfade: a straight line within each bar, landing on the table's values on the downbeats. */
+/** Both volumes `barsIn` bars (0 to SONG_SYNC_CROSSFADE_BARS) into the crossfade: a straight line within each of the table's steps, landing on its values where the steps meet. */
 export function songSyncCrossfadeGainsAt(barsIn: number): { a: number; b: number } {
   const t = clamp(barsIn, 0, SONG_SYNC_CROSSFADE_BARS);
-  const bar = Math.min(SONG_SYNC_CROSSFADE_BARS - 1, Math.floor(t));
-  const frac = t - bar;
-  const [aFrom, aTo, bFrom, bTo] = SONG_SYNC_CROSSFADE_STEPS[bar];
+  const position = (t / SONG_SYNC_CROSSFADE_BARS) * SONG_SYNC_CROSSFADE_STEPS.length;
+  const step = Math.min(SONG_SYNC_CROSSFADE_STEPS.length - 1, Math.floor(position));
+  const frac = position - step;
+  const [aFrom, aTo, bFrom, bTo] = SONG_SYNC_CROSSFADE_STEPS[step];
   return { a: aFrom + (aTo - aFrom) * frac, b: bFrom + (bTo - bFrom) * frac };
 }
 
 /** The crossfade as curves for AudioParam.setValueCurveAtTime over its whole length. */
-export function songSyncCrossfadeCurves(pointsPerBar = 16): { a: Float32Array; b: Float32Array } {
+export function songSyncCrossfadeCurves(pointsPerBar = 32): { a: Float32Array; b: Float32Array } {
   const n = SONG_SYNC_CROSSFADE_BARS * pointsPerBar;
   const a = new Float32Array(n + 1);
   const b = new Float32Array(n + 1);

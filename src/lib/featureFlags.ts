@@ -15,7 +15,7 @@ export const SHOW_STEM_BUTTON_ON_SONGS = false;
 
 /**
  * Song Sync Mode (lib/songSync.ts): the playing track's tempo and pitch morph, bar by bar, onto the next track's before
- * a plain two-bar crossfade. On by default (the "Auto" switch beside the SYNC button on the DJ board decides whether
+ * a plain one-bar crossfade. On by default (the "Auto" switch beside the SYNC button on the DJ board decides whether
  * every automatic transition is one); set NEXT_PUBLIC_SONG_SYNC="off" at build time to remove it entirely and get the
  * ordinary transitions back.
  */
