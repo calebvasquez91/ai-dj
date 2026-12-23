@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UPLOAD_CONCURRENCY, describeUploadFailures, isAudioFile, uploadFiles } from "@/lib/localAudio";
+import { UPLOAD_CONCURRENCY, describeUploadFailures, isAudioFile, uploadFiles, parseFileName } from "@/lib/localAudio";
 import type { Track } from "@/types/music";
 
 const file = (name: string, type = "audio/mpeg") => ({ name, type }) as File;
@@ -99,5 +99,26 @@ describe("uploadFiles", () => {
 
   it("does nothing for no files", async () => {
     expect(await uploadFiles([], async () => [])).toEqual({ tracks: [], failed: [] });
+  });
+});
+
+describe("parseFileName", () => {
+  const cases: [string, string, string][] = [
+    ["Pitbull, Ne-Yo - Time Of Our Lives.mp3", "Pitbull, Ne-Yo", "Time Of Our Lives"],
+    ["I-Wayne - Can't Satisfy Her.mp3", "I-Wayne", "Can't Satisfy Her"],
+    ["Blink-182 - Always - Remix.mp3", "Blink-182", "Always - Remix"],
+    ["Jamie Foxx Featuring T-Pain - Blame It.m4a", "Jamie Foxx Featuring T-Pain", "Blame It"],
+    ["Drake -Hotline Bling.mp3", "Drake", "Hotline Bling"],
+    ["Drake- Hotline Bling.mp3", "Drake", "Hotline Bling"],
+    ["Drake- Hotline Bling - Remix.mp3", "Drake", "Hotline Bling - Remix"],
+    ["Drake -Hotline Bling (feat. X - Y).mp3", "Drake", "Hotline Bling (feat. X - Y)"],
+    ["Josh Baker & Omar- - Back It Up.mp3", "Josh Baker & Omar-", "Back It Up"],
+    ["Drake-Hotline_Bling.mp3", "Drake", "Hotline_Bling"],
+    ["Play Hard (feat. Ne-Yo & Akon).mp3", "Unknown Artist", "Play Hard (feat. Ne-Yo & Akon)"],
+    ["Semi-Charmed Life.mp3", "Unknown Artist", "Semi-Charmed Life"],
+    ["Bones.mp3", "Unknown Artist", "Bones"],
+  ];
+  it.each(cases)("%s", (name, artist, title) => {
+    expect(parseFileName(name)).toEqual({ artist, title });
   });
 });
