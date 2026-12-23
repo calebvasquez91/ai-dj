@@ -21,15 +21,17 @@ function subscribe(onChange: () => void) {
 /**
  * Snow falling behind every page during December (mounted once in the (app) layout). It sits under the app shell like MusicWaveBackground, so it never covers
  * words, images or controls and never takes a click. HolidayParticles holds it to its budget: none with reduced motion, fewer flakes on a weak device.
- * Spooky Music keeps its own backdrop, so there is no snow while it plays.
+ * Spooky Music keeps its own backdrop, so there is no snow while it plays,
+ * and the full-screen Now Playing panel is opaque, so nothing is drawn behind it while it is open.
  */
 export function DecemberSnow() {
   // False on the server: only the browser knows the person's local date.
   const inSeason = useSyncExternalStore(subscribe, () => isSnowSeason(), () => false);
   const spooky = useStore((s) => s.activePlaylistTheme === "spooky");
+  const covered = useStore((s) => s.nowPlayingExpanded);
   const theme = useTheme((s) => s.theme);
 
-  if (!inSeason || spooky) return null;
+  if (!inSeason || spooky || covered) return null;
   return (
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
       <HolidayParticles theme={DECEMBER_SNOW[theme]} />
