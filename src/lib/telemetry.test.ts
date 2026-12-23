@@ -69,7 +69,7 @@ describe("cleanInfo", () => {
 
 describe("audit event types", () => {
   it("are the seven the log records, each with a readable label", () => {
-    expect([...AUDIT_EVENT_TYPES]).toEqual(["song_added", "song_removed", "playlist_created", "playlist_renamed", "playlist_deleted", "image_added", "image_removed"]);
+    expect([...AUDIT_EVENT_TYPES]).toEqual(["song_added", "song_removed", "playlist_created", "playlist_renamed", "playlist_deleted", "image_added", "image_removed", "cover_changed", "cover_removed", "metadata_enriched", "metadata_reverted"]);
     expect(isAuditEventType("song_added")).toBe(true);
     expect(isAuditEventType("nope")).toBe(false);
     expect(auditEventLabel("playlist_renamed")).toBe("Playlist renamed");

@@ -39,7 +39,14 @@ interface TrackBase {
   id: string;
   title: string;
   artist: string;
-  thumbnailUrl?: string; // local files have no artwork; YouTube tracks get the video's own thumbnail
+  /** The 120 px cover for lists (a song with real cover art: its own, from api/covers), the video's thumbnail for a YouTube track; none otherwise, and the generated gradient cover shows. */
+  thumbnailUrl?: string;
+  /** The 600 px cover, for Now Playing and the lock screen. Absent when the song has no cover art. */
+  coverUrl?: string;
+  /** True when the signed-in account added this song (it may change the song's cover; so may the admin). Only set on the library list. */
+  addedByMe?: boolean;
+  /** Where the cover came from; absent when there is none. */
+  coverSource?: "embedded" | "coverartarchive" | "manual";
   durationSec: number;
   /** When this track was added to the library, ms since epoch — the server's Track.createdAt. */
   addedAt: number;

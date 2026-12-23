@@ -81,6 +81,12 @@ export default async function AdminPage() {
           detail="Every song in one table: artist, name, genre, plays, tags, BPM and key. Search it, and fix whatever is missing for every account."
         />
         <Card
+          href="/admin/enrich"
+          title="Enrich metadata"
+          line="Titles, artists, years, tags and cover art"
+          detail="Look up what is missing, review it as a dry run, apply it, and undo a whole run within 30 days. Genres are never changed."
+        />
+        <Card
           href="/admin/fx"
           title="FX catalog"
           line={o.fxSounds == null ? "—" : `${o.fxSounds.toLocaleString("en-US")} FX ${o.fxSounds === 1 ? "sound" : "sounds"}`}

@@ -126,10 +126,10 @@ export function NowPlayingView() {
           z-index within this panel's own stacking context (it's `fixed` +
           `z-50`, so it forms one) keeps it behind the normal-flow content
           below without those elements needing z-index of their own. */}
-      {currentTrack?.thumbnailUrl && (
+      {(currentTrack?.coverUrl ?? currentTrack?.thumbnailUrl) && (
         <div
           className="absolute inset-0 -z-10 bg-cover bg-center opacity-50 blur-3xl scale-125"
-          style={{ backgroundImage: `url(${currentTrack.thumbnailUrl})` }}
+          style={{ backgroundImage: `url(${currentTrack?.coverUrl ?? currentTrack?.thumbnailUrl})` }}
           aria-hidden="true"
         />
       )}
@@ -185,7 +185,7 @@ export function NowPlayingView() {
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <div className="relative w-[min(100%,20rem,34dvh)] aspect-square">
-            <TrackThumbnailFill thumbnailUrl={currentTrack.thumbnailUrl} title={currentTrack.title} />
+            <TrackThumbnailFill thumbnailUrl={currentTrack.coverUrl ?? currentTrack.thumbnailUrl} title={currentTrack.title} />
           </div>
 
           <div className="flex items-center gap-3 w-full max-w-md min-w-0">
@@ -286,7 +286,8 @@ function TrackThumbnailFill({ thumbnailUrl, title }: { thumbnailUrl?: string; ti
   }
   return (
     <div className="relative w-full h-full">
-      <Image src={thumbnailUrl} alt={title} fill className="rounded-2xl object-cover shadow-elevate-md" />
+      {/* A cover from the app's own signed-in route is served as it is (the image optimizer would fetch it without the session). */}
+      <Image src={thumbnailUrl} alt={title} fill unoptimized={thumbnailUrl.startsWith("/api/")} className="rounded-2xl object-cover shadow-elevate-md" />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import type { TrackAnalysis } from "@/lib/audio-analysis";
 import type { SerializedLyricalFingerprint } from "@/lib/lyrics";
 import { getStorageBackend } from "@/lib/storage";
 import { handSetFields, holdsNoMeasurement, tempoKeySourcesOf } from "@/lib/songTempoKey";
+import { coverFields, type CoverMap } from "@/lib/enrich/coverMap";
 
 export type TrackApiResponse = Track & {
   analysis: TrackAnalysis | null;
@@ -32,7 +33,7 @@ function parseHotCues(json: string | null | undefined): Track["hotCueOverrides"]
   return json ? JSON.parse(json) : undefined;
 }
 
-export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData): TrackApiResponse {
+export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData, covers?: CoverMap): TrackApiResponse {
   // A tempo set by hand on a song nobody has played yet is not an analysis: the player still has to measure everything else (the hand-set value
   // reaches it in handSet). The same goes for a song whose only saved analysis is the empty stand-in of a failed one.
   const neverMeasured = handSetFields(track.bpmSource).tempo && holdsNoMeasurement(track);
@@ -65,6 +66,7 @@ export function toTrackApiResponse(track: PrismaTrack, userData?: UserTrackData)
     durationSec: track.durationSec,
     addedAt: track.createdAt.getTime(),
     thumbnailUrl: track.thumbnailUrl ?? undefined,
+    ...coverFields(track.id, covers),
     playPreference: isPlayPreference(userData?.playPreference) ? userData?.playPreference : undefined,
     hotCueOverrides: parseHotCues(userData?.hotCueOverridesJson),
     tags: track.tagsJson ? JSON.parse(track.tagsJson) : undefined,
@@ -102,7 +104,7 @@ export const PLAYLIST_TRACK_OMIT = {
 export type PlaylistTrackRow = Omit<PrismaTrack, keyof typeof PLAYLIST_TRACK_OMIT>;
 
 /** The same Track shape as toTrackApiResponse, minus the analysis/lyricalFingerprint extras (not part of the client's Track type). */
-export function toTrackSummary(track: PlaylistTrackRow, userData?: UserTrackData): Track {
+export function toTrackSummary(track: PlaylistTrackRow, userData?: UserTrackData, covers?: CoverMap): Track {
   const base = {
     id: track.id,
     title: track.title,
@@ -110,6 +112,7 @@ export function toTrackSummary(track: PlaylistTrackRow, userData?: UserTrackData
     durationSec: track.durationSec,
     addedAt: track.createdAt.getTime(),
     thumbnailUrl: track.thumbnailUrl ?? undefined,
+    ...coverFields(track.id, covers),
     playPreference: isPlayPreference(userData?.playPreference) ? userData?.playPreference : undefined,
     hotCueOverrides: parseHotCues(userData?.hotCueOverridesJson),
     tags: track.tagsJson ? JSON.parse(track.tagsJson) : undefined,

@@ -53,7 +53,12 @@ function yearOf(common: { year?: number; date?: string }): number | null {
 }
 
 /** The parsed tags of a stored file, or null when a blob cannot be fetched. */
-async function parseStored(storageKey: string, mimeType: string | undefined, timeoutMs: number): Promise<Awaited<ReturnType<typeof parseStream>> | null> {
+export async function parseStored(
+  storageKey: string,
+  mimeType: string | undefined,
+  timeoutMs: number,
+  options: { duration?: boolean; skipCovers?: boolean; skipPostHeaders?: boolean } = READ_OPTIONS
+): Promise<Awaited<ReturnType<typeof parseStream>> | null> {
   if (getStorageBackend() === "local") {
     // An upload is stored under its id with no extension, so the parser cannot learn the format from the name (opening it by
     // path fails): tell it the MIME type the upload was recorded with. The file is read whole, which also keeps a tag at the
@@ -63,7 +68,7 @@ async function parseStored(storageKey: string, mimeType: string | undefined, tim
     const { size } = await stat(path);
     const stream = createReadStream(path);
     try {
-      return await parseStream(stream, { ...fileInfoHint(mimeType), size }, READ_OPTIONS);
+      return await parseStream(stream, { ...fileInfoHint(mimeType), size }, options);
     } finally {
       stream.destroy();
     }
@@ -71,7 +76,7 @@ async function parseStored(storageKey: string, mimeType: string | undefined, tim
   const res = await fetch(storageKey, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok || !res.body) return null;
   try {
-    return await parseWebStream(res.body, { ...fileInfoHint(mimeType), size: Number(res.headers.get("content-length")) || undefined }, READ_OPTIONS);
+    return await parseWebStream(res.body, { ...fileInfoHint(mimeType), size: Number(res.headers.get("content-length")) || undefined }, options);
   } finally {
     // The reader has what it needs; do not keep downloading the rest.
     await res.body.cancel().catch(() => undefined);

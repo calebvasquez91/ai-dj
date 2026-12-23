@@ -6,6 +6,10 @@ import { toTrackApiResponse } from "@/lib/trackApi";
 import { apiHandler, jsonError, unauthorized } from "@/lib/apiRoute";
 import { cleanText, isAcceptableStorageUrl, isValidDuration, normalizeAudioMime } from "@/lib/apiValidation";
 import { loadAllGenreFields, queueNewTracks } from "@/lib/genre/api";
+import { afterResponse } from "@/lib/enrich/afterResponse";
+import { loadCoverMap } from "@/lib/enrich/coverMap";
+import { extractEmbeddedCover } from "@/lib/enrich/server";
+import { queueAutoEnrich } from "@/lib/enrich/runStore";
 import { readTempoKeyTags } from "@/lib/genre/fileTagReader";
 import { loadUserTrackData } from "@/lib/trackUserData";
 import { uploadLimitResponse } from "@/lib/uploadGuard";
@@ -19,10 +23,11 @@ async function handleGET() {
   // The library is shared: every account sees every song, whoever added it. Only the must / do-not-play marks and hot cues are
   // each person's own (TrackUserData). YouTube imports were removed from the app, so none are listed. Genres belong to the song,
   // so everybody sees the same ones (empty until the genre tables exist).
-  const [tracks, userData, genres] = await Promise.all([
+  const [tracks, userData, genres, covers] = await Promise.all([
     prisma.track.findMany({ where: { source: "local" }, orderBy: { createdAt: "asc" } }),
     loadUserTrackData(session.user.id),
     loadAllGenreFields(),
+    loadCoverMap(),
   ]);
   // The do-not-play mark is the admin's alone now. A mark an account made before that is not applied for them (shuffle, Home and the
   // curators all read it from here), and it comes back if that account is ever the admin.
@@ -31,11 +36,22 @@ async function handleGET() {
     const data = userData.get(id);
     return !admin && data?.playPreference === "do-not" ? { ...data, playPreference: null } : data;
   };
-  return NextResponse.json(tracks.map((t) => ({ ...toTrackApiResponse(t, mineFor(t.id)), ...(genres.get(t.id) ?? {}) })));
+  return NextResponse.json(tracks.map((t) => ({ ...toTrackApiResponse(t, mineFor(t.id), covers), ...(t.userId === session.user.id ? { addedByMe: true } : {}), ...(genres.get(t.id) ?? {}) })));
 }
 
 function isUniqueViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002";
+}
+
+/**
+ * After the upload is answered: reads the new song's embedded picture and stores it as its cover, and, when the admin has switched on "Auto-enrich new
+ * uploads", queues it for enrichment. Best effort and silent: neither can fail or slow the upload, and a server without the enrichment tables skips both.
+ */
+function afterUpload(trackId: string) {
+  afterResponse(async () => {
+    await extractEmbeddedCover(trackId);
+    await queueAutoEnrich([trackId]);
+  });
 }
 
 /** Which device added the song, and a line in the audit log (both best effort: they never fail the upload). */
@@ -99,6 +115,7 @@ async function handlePOST(request: Request) {
         },
       });
       await queueNewTracks([track.id]); // classify its genres in the background (never fails the upload)
+      afterUpload(track.id);
       await noteSongAdded(request, session.user.id, track);
       return NextResponse.json(toTrackApiResponse(track), { status: 201 });
     } catch (err) {
@@ -141,6 +158,7 @@ async function handlePOST(request: Request) {
       },
     });
     await queueNewTracks([track.id]);
+    afterUpload(track.id);
     await noteSongAdded(request, session.user.id, track);
     return NextResponse.json(toTrackApiResponse(track), { status: 201 });
   } catch (err) {
