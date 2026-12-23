@@ -28,6 +28,7 @@ import { BackgroundAudio } from "@/components/BackgroundAudio";
 import { PlayStatsReporter } from "@/components/PlayStatsReporter";
 import { TelemetryClient } from "@/components/TelemetryClient";
 import { HolidayLayer } from "@/components/HolidayLayer";
+import { DecemberSnow } from "@/components/DecemberSnow";
 import { FeedbackPrompt } from "@/components/FeedbackPrompt";
 import { FeedbackOwnerProvider } from "@/components/FeedbackOwnerProvider";
 import { isFeedbackAdmin } from "@/lib/feedbackAdmin";
@@ -53,6 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <BackgroundAudio />
       <SpookyBackdrop />
       <MusicWaveBackground />
+      <DecemberSnow />
       <div className="flex flex-1 min-h-0">
         <NavRail />
         <Sidebar />
