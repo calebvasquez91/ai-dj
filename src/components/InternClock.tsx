@@ -251,6 +251,11 @@ export function InternClock() {
 /** The Settings section around the switch; nothing at all for an account that isn't an intern's. */
 export function InternClockSettingsSection() {
   const isIntern = useInternClock((s) => s.isIntern);
+  const load = useInternClock((s) => s.load);
+  // Asked again each time Settings opens: an app installed on a phone can stay open for days, so it would miss being marked as an intern's.
+  useEffect(() => {
+    void load();
+  }, [load]);
   if (!isIntern) return null;
   return (
     <section className="flex flex-col gap-2" aria-labelledby="intern-clock-heading">
