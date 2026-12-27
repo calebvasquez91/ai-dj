@@ -7,6 +7,7 @@ import { useStore } from "@/lib/store";
 import { useFeedbackUi } from "@/lib/feedbackUi";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { HomeIcon, LibraryIcon, SearchIcon, ShieldIcon, SlidersIcon, SparklesIcon } from "@/components/Icons";
+import { FeedbackBadge } from "@/components/FeedbackBadge";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
 import type { ComponentType } from "react";
 
@@ -38,6 +39,7 @@ function NavLink({
       />
       <Icon size={18} />
       {label}
+      {href === "/admin" && <FeedbackBadge className="ml-auto" />}
     </Link>
   );
 }

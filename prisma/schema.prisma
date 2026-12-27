@@ -28,6 +28,8 @@ model User {
   feedback     Feedback[]
   trackData    TrackUserData[]
   playEvents   PlayEvent[]
+  internAccount InternAccount?
+  internShifts  InternShift[]
 }
 
 model Track {
@@ -260,8 +262,77 @@ model Feedback {
   emailedAt DateTime?
   createdAt DateTime  @default(now())
 
+  detail FeedbackDetail?
+  fix    FeedbackFix?
+
   @@index([userId])
   @@index([createdAt])
+}
+
+// ---- Interns, feedback screenshots and the fix bot (prisma/intern-feedback.sql). All new tables: nothing above gains a column, so the app
+// ---- keeps working until the SQL has been run (there are just no interns, no screenshots, no badge and no bot).
+
+/// An account the admin has marked as an intern's (/admin/interns): it gets the clock in/out switch, and its feedback starts the fix bot.
+model InternAccount {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+/// One clock-in: at least 30 minutes with the app open, then a report on what was found (src/lib/internShift.ts has the rules).
+model InternShift {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The name picked from the menu (INTERN_NAMES), not the account's own name.
+  name      String
+  /// The account's id while the shift is open, null once it is closed: the unique index is what allows one open shift per account.
+  openKey   String?   @unique
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+  /// Seconds the app was open on screen during the shift, from heartbeats, never more than has really passed.
+  activeSec  Int       @default(0)
+  lastBeatAt DateTime  @default(now())
+  /// JSON list of [page, seconds]: how much of each open page's time is counted already, so a repeated heartbeat adds nothing.
+  totalsJson String?
+  /// What was reported during it: "issue" | "improvement" | "none", or null for nothing yet. Kept here so deleting the feedback doesn't undo the shift.
+  finding    String?
+
+  @@index([userId, startedAt])
+  @@index([startedAt])
+}
+
+/// What a submission carries besides its rating and comment: who was clocked in, and its screenshots.
+model FeedbackDetail {
+  feedbackId String   @id
+  feedback   Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  internName String?
+  /// What the intern found: "issue" | "improvement" | "none".
+  finding    String?
+  /// JSON list of { key, type }: where each screenshot is stored. Never sent to a browser; the admin route serves the pictures.
+  imagesJson String?
+}
+
+/// The fix bot's work on one submission (src/lib/feedbackBot.ts): one row per submission, which is what stops it starting twice.
+model FeedbackFix {
+  feedbackId String   @id
+  feedback   Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  /// "starting" | "running" | "pr" | "no-change" | "failed"
+  status     String
+  /// "auto" (an intern's feedback) | "admin" (the owner pressed Fix this)
+  trigger    String
+  prUrl      String?
+  note       String?
+  startedAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([startedAt])
+}
+
+/// When each admin last opened the feedback inbox: anything newer is counted on the Admin badge.
+model FeedbackInboxSeen {
+  userId String   @id
+  seenAt DateTime
 }
 
 /// A track's genres (src/lib/genre/): every tag with its source and confidence, the resolved summary, and whether a person

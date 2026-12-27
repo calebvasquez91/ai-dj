@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AccountMenu } from "@/components/AccountMenu";
 import { ShieldIcon, SlidersIcon, SparklesIcon } from "@/components/Icons";
+import { FeedbackBadge } from "@/components/FeedbackBadge";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
 import { NAV_ICONS, type NavIcon } from "@/components/navIcons";
 import { NAV_TABS, activeTabHref } from "@/lib/navTabs";
@@ -21,6 +22,7 @@ function RailLink({ href, label, icon: Icon, active }: { href: string; label: st
     >
       {active && <span aria-hidden="true" className="accent-gradient absolute -left-2 top-3 bottom-3 w-0.5 rounded-full" />}
       <Icon size={22} />
+      {href === "/admin" && <FeedbackBadge className="absolute right-0 top-0" />}
     </Link>
   );
 }

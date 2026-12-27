@@ -1,0 +1,146 @@
+name: Feedback bot
+
+# Turns one piece of feedback into a pull request. Started by the app (src/lib/feedbackBot.ts) with the feedback's id and nothing else, because
+# this repository, its runs and their logs are public: never print the feedback, and never put it in an input, an output or a file name.
+#
+# Feedback is written by people we don't control, so no job holds more than it needs:
+#   fix      reads the feedback and has the Claude key; Claude can only read and edit files (no commands), and GitHub access is read-only.
+#            Nothing in the checkout is run after Claude has been in it: the bot's scripts run from a copy made before, and .git is moved away
+#   check    runs the changed code's tests, with no secrets at all
+#   publish  may write to the repository, and never runs the changed code; it refuses a patch outside the allowed files (guard.mjs)
+# It never merges. Vercel makes no preview of feedback-bot/* branches (vercel.json), since previews hold the live database's password.
+
+on:
+  workflow_dispatch:
+    inputs:
+      feedback_id:
+        description: "Feedback id"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: feedback-bot-${{ inputs.feedback_id }}
+
+env:
+  FEEDBACK_ID: ${{ inputs.feedback_id }}
+  APP_URL: ${{ vars.FEEDBACK_APP_URL }}
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+      - name: Read the feedback
+        env:
+          FEEDBACK_BOT_SECRET: ${{ secrets.FEEDBACK_BOT_SECRET }}
+        run: node scripts/feedback-bot/fetch.mjs
+      - name: Install (Next.js's own docs are in node_modules)
+        run: |
+          npm ci --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.357
+      - name: Put the bot's scripts and the repository's .git out of Claude's reach
+        run: |
+          cp -r scripts/feedback-bot "$RUNNER_TEMP/bot"
+          mv .git "$RUNNER_TEMP/repo.git"
+      - name: Write a fix
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" --print --restricted --strict-mcp-config --no-session-persistence \
+            --model claude-sonnet-5-6 --max-budget-usd 3 --permission-mode acceptEdits --permission-prompts none \
+            --tools "Read,Edit,Write,Glob,Grep" --output-format json \
+            < "$RUNNER_TEMP/bot/prompt.md" > "$RUNNER_TEMP/result.json"
+      - name: Collect the patch
+        id: patch
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FEEDBACK_BOT_SECRET: ${{ secrets.FEEDBACK_BOT_SECRET }}
+        run: node "$RUNNER_TEMP/bot/collect.mjs"
+      - if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fix
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/fix.patch
+            ${{ runner.temp }}/summary.txt
+
+  check:
+    needs: fix
+    if: needs.fix.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci_placeholder"
+      AUTH_SECRET: "ci-placeholder-secret-not-for-real-use"
+      NEXT_PUBLIC_STORAGE_BACKEND: "local"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: fix
+          path: ${{ runner.temp }}/fix
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+      # Installed before the patch goes on, so it can't change what is installed.
+      - run: npm ci
+      - run: git apply --index "$RUNNER_TEMP/fix/fix.patch"
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  publish:
+    needs: [fix, check]
+    if: ${{ !cancelled() && needs.fix.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fix
+          path: ${{ runner.temp }}/fix
+      - run: git apply --index "$RUNNER_TEMP/fix/fix.patch"
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEEDBACK_BOT_SECRET: ${{ secrets.FEEDBACK_BOT_SECRET }}
+          CHECKS: ${{ needs.check.result }}
+        run: node scripts/feedback-bot/publish.mjs
+
+  failed:
+    needs: [fix, check, publish]
+    if: ${{ always() && (needs.fix.result != 'success' || (needs.fix.outputs.changed == 'true' && needs.publish.result != 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tell the app
+        env:
+          FEEDBACK_BOT_SECRET: ${{ secrets.FEEDBACK_BOT_SECRET }}
+        run: node scripts/feedback-bot/report.mjs failed "The run stopped before a pull request was opened. Its log on GitHub says where."

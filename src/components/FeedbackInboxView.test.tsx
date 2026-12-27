@@ -23,6 +23,10 @@ const item = (over: Partial<InboxItem> = {}): InboxItem => ({
   createdAt: "2026-11-13T12:00:00.000Z",
   emailedAt: null,
   user: { email: "ann@example.com", name: "Ann" },
+  internName: null,
+  finding: null,
+  imageCount: 0,
+  fix: null,
   ...over,
 });
 
