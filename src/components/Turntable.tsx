@@ -12,6 +12,8 @@ const KEY_TURN = 0.45;
 interface TurntableProps {
   /** What is on the platter, for the label. */
   recordName: string;
+  /** The disc's width (a Tailwind class); the default is a fixed 9rem, the landscape console sizes it to the screen's height. */
+  discSize?: string;
 }
 
 /**
@@ -20,7 +22,7 @@ interface TurntableProps {
  * built-in one or any FX sound dropped on the disc). This is the person's own scratch: the Auto DJ's scratches are a separate thing that it does exactly as before. The picture turns by changing the
  * disc's style directly, not through React state, so it keeps up with a fast hand.
  */
-export function Turntable({ recordName }: TurntableProps) {
+export function Turntable({ recordName, discSize = "w-36" }: TurntableProps) {
   const discRef = useRef<HTMLDivElement>(null);
   const picture = useRef(0); // the disc's angle on screen, radians
   const gesture = useRef<{ prev: number; prevT: number; lastMoveT: number; omega: number } | null>(null);
@@ -86,7 +88,7 @@ export function Turntable({ recordName }: TurntableProps) {
           draw(delta);
           getPlatterPlayer()?.spin(delta, 0.06);
         }}
-        className="relative aspect-square w-36 shrink-0 touch-none select-none rounded-full outline-none ring-2 ring-border/30 focus-visible:outline-2 focus-visible:outline-accent"
+        className={`relative aspect-square ${discSize} shrink-0 touch-none select-none rounded-full outline-none ring-2 ring-border/30 focus-visible:outline-2 focus-visible:outline-accent`}
         style={{ cursor: "grab" }}
       >
         <div ref={discRef} className="absolute inset-0 rounded-full" style={{ transform: "rotate(0rad)" }}>

@@ -9,6 +9,13 @@ export const DESKTOP_MIN_WIDTH = 1024;
 export const TABLET_MEDIA_QUERY = `(min-width: ${TABLET_MIN_WIDTH}px)`;
 export const DESKTOP_MEDIA_QUERY = `(min-width: ${DESKTOP_MIN_WIDTH}px)`;
 
+/**
+ * A phone or tablet held sideways gets the DJ console: the DJ board as one full screen (EQ, pads, turntable and transport side by side) instead of the bottom sheet that
+ * scrolls. It is a short screen (a phone sideways is about 360-430px tall) or a touch tablet sideways (up to 900px tall, no mouse). A window on a desktop with a mouse keeps the sheet.
+ */
+export const LANDSCAPE_CONSOLE_MEDIA_QUERY =
+  "(orientation: landscape) and (max-height: 520px), (orientation: landscape) and (max-height: 900px) and (pointer: coarse) and (hover: none)";
+
 export type LayoutKind = "phone" | "tablet" | "desktop";
 
 /** Which layout a viewport width gets. */
