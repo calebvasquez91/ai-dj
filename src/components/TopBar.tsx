@@ -500,7 +500,9 @@ export function TopBar() {
   const activeId = showPanel && rows.length > 0 ? `${listId}-${safeActive}` : undefined;
 
   return (
-    <header className="h-[var(--topbar-h)] shrink-0 flex items-center gap-3 sm:gap-4 pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] shadow-elevate-md surface-glass">
+    // relative z-30: .surface-glass's backdrop-filter makes the bar its own stacking context, so the account card's z-[70] only counts inside the
+    // bar. The bar itself has to sit above the page (which goes up to z-20) or covers and chips draw over the card; panels and dialogs start at z-40.
+    <header className="relative z-30 h-[var(--topbar-h)] shrink-0 flex items-center gap-3 sm:gap-4 pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] shadow-elevate-md surface-glass">
       {/* The hamburger is for the side panel, which a phone doesn't have (it uses the buttons under the player bar). It sits
           in a wrapper that is hidden there: .btn-icon's own display would beat a hidden class put on the button itself. */}
       <div className="hidden desktop:block shrink-0">
