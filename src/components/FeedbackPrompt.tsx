@@ -17,6 +17,7 @@ import {
   updateFeedbackPromptState,
 } from "@/lib/feedbackPrompt";
 import { useFeedbackUi } from "@/lib/feedbackUi";
+import { useInternClock } from "@/lib/internClock";
 
 const TICK_MS = 15_000;
 
@@ -100,7 +101,10 @@ export function FeedbackPrompt() {
         if (source === "prompt") updateFeedbackPromptState(markFeedbackDismissed);
         closeFeedback();
       }}
-      onSent={() => updateFeedbackPromptState((s) => markFeedbackSubmitted(s, Date.now()))}
+      onSent={() => {
+        updateFeedbackPromptState((s) => markFeedbackSubmitted(s, Date.now()));
+        void useInternClock.getState().load(); // a report may have clocked them out
+      }}
       onClose={closeFeedback}
       returnFocusTo={returnFocusTo}
     />

@@ -2,6 +2,11 @@ import { NextResponse, after } from "next/server";
 import { auth } from "@/auth";
 import { apiHandler, jsonError, unauthorized } from "@/lib/apiRoute";
 import { formatFeedbackEmail, parseFeedbackBody } from "@/lib/feedback";
+import { startFix } from "@/lib/feedbackBot";
+import { MAX_BODY_WITH_IMAGES, parseImages, type StoredImage } from "@/lib/feedbackImages";
+import { deleteFeedbackImages, saveFeedbackImages } from "@/lib/feedbackImagesServer";
+import { isFinding, reportProblem } from "@/lib/internShift";
+import { isInternAccount, loadClock, openShift } from "@/lib/internShiftServer";
 import { sendFeedbackMail } from "@/lib/mailer";
 import { prisma } from "@/lib/prisma";
 import { createRateLimiter } from "@/lib/rateLimit";
@@ -9,10 +14,10 @@ import { createRateLimiter } from "@/lib/rateLimit";
 /** The email is sent after the response goes out; give the whole invocation room for a slow SMTP server. */
 export const maxDuration = 30;
 
-/** A real submission is a few hundred characters (a comment is capped at 2,000); anything near this is not one. */
-const MAX_BODY_CHARS = 8_000;
 /** Someone sending feedback five times in an hour has said what they wanted; this stops a loop from filling the inbox. In memory, per server instance. */
 const limiter = createRateLimiter({ max: 5, windowMs: 60 * 60 * 1000 });
+/** An intern on the clock has to send a report to clock out, so the limit above must not be what stops them. */
+const internLimiter = createRateLimiter({ max: 30, windowMs: 60 * 60 * 1000 });
 const MAX_USER_AGENT_CHARS = 300;
 
 /**
@@ -41,7 +46,10 @@ function appVersion(): string {
 }
 
 /**
- * POST /api/feedback { rating: 1-5, comment?: string, page?: "/path" }
+ * POST /api/feedback { rating: 1-5, comment?: string, page?: "/path", images?: data URLs, finding?: "issue" | "improvement" | "none" }
+ *
+ * From an intern who is clocked in it is a report: it needs a finding and a comment, is filed under the name they clocked in with, and closes
+ * their shift if the 30 minutes are done. An intern's report of something to fix or improve also starts the fix bot.
  *
  * Keeps a copy in the database and emails the owner. With the copy saved the person is answered at once and the email
  * goes out afterwards (a slow mail server never holds the pop-up up). If the copy can't be saved (for instance the table
@@ -52,10 +60,12 @@ async function handlePOST(request: Request) {
   if (!session) return unauthorized();
   const userId = session.user?.id;
   if (!userId) return unauthorized();
-  if (!limiter.take(userId)) return jsonError(429, "You've sent a lot of feedback just now. Thank you, please try again later.");
+  const intern = await isInternAccount(userId).catch(() => false);
+  const shift = intern ? await openShift(userId) : null;
+  if (!(shift ? internLimiter : limiter).take(userId)) return jsonError(429, "You've sent a lot of feedback just now. Thank you, please try again later.");
 
   const text = await request.text().catch(() => "");
-  if (text.length > MAX_BODY_CHARS) return jsonError(413, "That's too long to send.");
+  if (text.length > MAX_BODY_WITH_IMAGES) return jsonError(413, "That's too long to send.");
   let body: unknown = null;
   try {
     body = JSON.parse(text);
@@ -65,16 +75,41 @@ async function handlePOST(request: Request) {
   const parsed = parseFeedbackBody(body);
   if (!parsed.ok) return jsonError(400, parsed.error);
   const { rating, comment, page } = parsed.value;
+  const { images: rawImages, finding: rawFinding } = body as { images?: unknown; finding?: unknown };
+  const images = parseImages(rawImages);
+  if (!images.ok) return jsonError(400, images.error);
+  if (shift) {
+    const problem = reportProblem(rawFinding, comment);
+    if (problem) return jsonError(400, problem);
+  }
+  const finding = shift && isFinding(rawFinding) ? rawFinding : null;
 
   const userAgent = request.headers.get("user-agent")?.slice(0, MAX_USER_AGENT_CHARS) ?? null;
   const createdAt = new Date();
 
+  let stored: StoredImage[] = [];
+  if (images.images.length > 0) {
+    try {
+      stored = await saveFeedbackImages(images.images);
+    } catch (err) {
+      console.error("[feedback] could not save the screenshots:", err);
+      return jsonError(502, "Your screenshots couldn't be uploaded. Try again, or remove them and send just the text.");
+    }
+  }
+
+  const row = { userId, rating, comment, page, appVersion: appVersion(), userAgent, createdAt };
+  const detail = shift || stored.length > 0 ? { internName: shift?.name ?? null, shiftId: shift?.id ?? null, finding, imagesJson: stored.length > 0 ? JSON.stringify(stored) : null } : null;
   let savedId: string | null = null;
   try {
-    const saved = await prisma.feedback.create({ data: { userId, rating, comment, page, appVersion: appVersion(), userAgent, createdAt } });
+    const saved = await prisma.feedback.create({ data: detail ? { ...row, detail: { create: detail } } : row });
     savedId = saved.id;
   } catch (err) {
     console.error("[feedback] could not save a copy:", err);
+    if (detail) {
+      // The report or its screenshots would be lost (an email carries neither), so say so instead of pretending.
+      await deleteFeedbackImages(stored);
+      return jsonError(500, "Couldn't send your feedback. Please try again in a bit.");
+    }
   }
 
   const email = formatFeedbackEmail({
@@ -108,7 +143,11 @@ async function handlePOST(request: Request) {
   };
 
   if (savedId) {
+    const id = savedId;
     after(notifyOwner);
+    // Something to act on: words or a picture, and not a report that all is well.
+    if (intern && finding !== "none" && (comment || stored.length > 0)) after(() => startFix(id, "auto").catch((err) => console.error("[feedback] could not start the bot:", err)));
+    if (shift) await loadClock(userId).catch((err) => console.error("[feedback] could not update the shift:", err)); // closes it when its time is served
     return NextResponse.json({ ok: true }, { status: 201 });
   }
   if (!(await notifyOwner())) return jsonError(500, "Couldn't send your feedback. Please try again in a bit.");

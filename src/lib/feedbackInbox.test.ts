@@ -66,7 +66,10 @@ function fakeDb(n: number, ratings = [5, 4, 3, 2, 1], newest = Date.UTC(2026, 10
     [1, 2, 3, 4, 5].map((rating) => ({ rating, _count: { _all: rows.filter((r) => r.rating === rating && matches(r, args.where)).length } })).filter((g) => g._count._all > 0)
   );
   const count = vi.fn(async (args: { where: Where }) => rows.filter((r) => matches(r, args.where)).length);
-  return { db: { feedback: { groupBy, count, findMany } } as unknown as InboxDb, findMany, groupBy, count };
+  const noTable = async () => {
+    throw Object.assign(new Error("no table"), { code: "P2021" }); // as before prisma/intern-feedback.sql has been run
+  };
+  return { db: { feedback: { groupBy, count, findMany }, feedbackDetail: { findMany: noTable }, feedbackFix: { findMany: noTable } } as unknown as InboxDb, findMany, groupBy, count };
 }
 
 describe("loadFeedbackInbox", () => {
@@ -105,6 +108,10 @@ describe("loadFeedbackInbox", () => {
     if (!result.ok) throw new Error("expected data");
     expect(result.data.items[0]).toEqual({
       id: "f0",
+      internName: null,
+      finding: null,
+      imageCount: 0,
+      fix: null,
       rating: 5,
       comment: "comment 0",
       page: "/library",

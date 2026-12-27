@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
+import { MarkFeedbackSeen } from "@/components/FeedbackBadge";
 import { FeedbackInboxView } from "@/components/FeedbackInboxView";
+import { botConfig } from "@/lib/feedbackBot";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
 import { loadFeedbackInbox, parseInboxQuery } from "@/lib/feedbackInbox";
 
@@ -27,7 +29,10 @@ export default async function FeedbackInboxPage({
         <p className="text-sm text-muted">What people sent from the feedback pop-up. Only you can see this page.</p>
       </div>
       {result.ok ? (
-        <FeedbackInboxView data={result.data} rating={query.rating} />
+        <>
+          <MarkFeedbackSeen asOf={result.data.asOf} />
+          <FeedbackInboxView data={result.data} rating={query.rating} botReady={botConfig() !== null} />
+        </>
       ) : result.reason === "no-table" ? (
         <div className="card p-4 flex flex-col gap-2 text-sm" role="status">
           <p className="font-semibold">The feedback table doesn&apos;t exist yet.</p>

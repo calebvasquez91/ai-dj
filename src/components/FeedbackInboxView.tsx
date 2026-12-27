@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DeleteFeedbackButton } from "@/components/DeleteFeedbackButton";
+import { FixFeedbackButton } from "@/components/FixFeedbackButton";
 import { LocalTime } from "@/components/LocalTime";
 import { StarIcon } from "@/components/Icons";
 import { replyMailto } from "@/lib/feedback";
@@ -28,7 +29,7 @@ function Stars({ rating, size = 18 }: { rating: number; size?: number }) {
   );
 }
 
-function FeedbackCard({ item }: { item: InboxItem }) {
+function FeedbackCard({ item, botReady }: { item: InboxItem; botReady: boolean }) {
   const who = item.user.name ? `${item.user.name} (${item.user.email})` : item.user.email;
   // An address with characters that could add fields to a mailto: link gets no Reply link: it is shown as plain text only.
   const reply = replyMailto(item.user.email, "Re: your feedback on Que DJ");
@@ -36,9 +37,26 @@ function FeedbackCard({ item }: { item: InboxItem }) {
     <li className="card p-4 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
         <Stars rating={item.rating} />
+        {item.internName && (
+          <span className="mr-auto text-xs font-semibold">
+            {item.internName}
+            {item.finding && `: ${item.finding}`}
+          </span>
+        )}
         <LocalTime iso={item.createdAt} className="text-xs text-muted" />
       </div>
       {item.comment ? <p className="text-sm whitespace-pre-wrap break-words">{item.comment}</p> : <p className="text-sm text-muted">No comment</p>}
+      {item.imageCount > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {Array.from({ length: item.imageCount }, (_, i) => (
+            <a key={i} href={`/api/admin/feedback/${item.id}/images/${i}`} target="_blank" rel="noreferrer">
+              {/* eslint-disable-next-line @next/next/no-img-element -- only the owner's own session can fetch it, so next/image's optimizer can't */}
+              <img src={`/api/admin/feedback/${item.id}/images/${i}`} alt={`Screenshot ${i + 1}`} loading="lazy" className="h-28 w-28 rounded-lg border border-border-subtle object-cover" />
+            </a>
+          ))}
+        </div>
+      )}
+      <FixFeedbackButton id={item.id} fix={item.fix} ready={botReady} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
         <span className="break-all">{who}</span>
         {reply && (
@@ -59,7 +77,7 @@ function FeedbackCard({ item }: { item: InboxItem }) {
 }
 
 /** The inbox itself: the summary, the rating filter, one page of submissions and the paging links. Rendered on the server; it is only links and one small delete control. */
-export function FeedbackInboxView({ data, rating }: { data: InboxData; rating: number | null }) {
+export function FeedbackInboxView({ data, rating, botReady = false }: { data: InboxData; rating: number | null; botReady?: boolean }) {
   const maxBucket = Math.max(...Object.values(data.distribution));
   return (
     <div className="flex flex-col gap-6">
@@ -117,7 +135,7 @@ export function FeedbackInboxView({ data, rating }: { data: InboxData; rating: n
       ) : (
         <ul className="flex flex-col gap-3">
           {data.items.map((item) => (
-            <FeedbackCard key={item.id} item={item} />
+            <FeedbackCard key={item.id} item={item} botReady={botReady} />
           ))}
         </ul>
       )}

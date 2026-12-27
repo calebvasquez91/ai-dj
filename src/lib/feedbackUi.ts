@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
-/** Whether the feedback pop-up is open, and why: "prompt" = it came up by itself, "menu" = the person asked for it. */
-export type FeedbackSource = "prompt" | "menu";
+/** Whether the feedback pop-up is open, and why: "prompt" = it came up by itself, "menu" = the person asked for it, "shift" = an intern has to report to clock out. */
+export type FeedbackSource = "prompt" | "menu" | "shift";
 
 interface FeedbackUiState {
   open: boolean;

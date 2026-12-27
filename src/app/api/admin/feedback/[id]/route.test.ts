@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ owner: null as object | null, remove: vi.fn() }));
+const mocks = vi.hoisted(() => ({ owner: null as object | null, remove: vi.fn(), detail: vi.fn(), removeImages: vi.fn() }));
 vi.mock("@/lib/feedbackOwner", () => ({ feedbackOwnerSession: vi.fn(async () => mocks.owner) }));
-vi.mock("@/lib/prisma", () => ({ prisma: { feedback: { delete: mocks.remove } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { feedback: { delete: mocks.remove }, feedbackDetail: { findUnique: mocks.detail } } }));
+vi.mock("@/lib/feedbackImagesServer", () => ({ deleteFeedbackImages: mocks.removeImages }));
 
 import { DELETE } from "./route";
 
@@ -11,6 +12,8 @@ const call = (id: string) => DELETE(new Request(`http://x/api/admin/feedback/${i
 beforeEach(() => {
   mocks.owner = { user: { id: "cmowner0001" } };
   mocks.remove.mockReset().mockResolvedValue({});
+  mocks.detail.mockReset().mockResolvedValue(null);
+  mocks.removeImages.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -27,6 +30,16 @@ describe("DELETE /api/admin/feedback/:id", () => {
     expect(res.status).toBe(204);
     expect(await res.text()).toBe("");
     expect(mocks.remove).toHaveBeenCalledWith({ where: { id: "cmfeedback01" } });
+  });
+
+  it("deletes its screenshots too, but only once the submission is gone", async () => {
+    mocks.detail.mockResolvedValue({ imagesJson: '[{"key":"k1","type":"image/png"}]' });
+    await call("cmfeedback01");
+    expect(mocks.removeImages).toHaveBeenCalledWith([{ key: "k1", type: "image/png" }]);
+    mocks.removeImages.mockClear();
+    mocks.remove.mockRejectedValue(new Error("connection reset"));
+    await call("cmfeedback01");
+    expect(mocks.removeImages).not.toHaveBeenCalled();
   });
 
   it("refuses an id that isn't shaped like one, before asking the database", async () => {

@@ -30,6 +30,8 @@ import { TelemetryClient } from "@/components/TelemetryClient";
 import { HolidayLayer } from "@/components/HolidayLayer";
 import { DecemberSnow } from "@/components/DecemberSnow";
 import { FeedbackPrompt } from "@/components/FeedbackPrompt";
+import { FeedbackBadgeHost } from "@/components/FeedbackBadge";
+import { InternClockHost } from "@/components/InternClock";
 import { FeedbackOwnerProvider } from "@/components/FeedbackOwnerProvider";
 import { isFeedbackAdmin } from "@/lib/feedbackAdmin";
 
@@ -78,6 +80,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <Mixer />
       <DjBoard />
       <DjBoardAudio />
+      <FeedbackBadgeHost />
+      <InternClockHost />
       <FeedbackPrompt />
       </FeedbackOwnerProvider>
     </AuthSessionProvider>

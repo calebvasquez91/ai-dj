@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiHandler, jsonError } from "@/lib/apiRoute";
+import { readImagesJson } from "@/lib/feedbackImages";
+import { deleteFeedbackImages } from "@/lib/feedbackImagesServer";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
 import { prisma } from "@/lib/prisma";
 
@@ -14,6 +16,8 @@ async function handleDELETE(_request: Request, { params }: { params: Promise<{ i
   if (!(await feedbackOwnerSession())) return jsonError(404, "Not found.");
   const { id } = await params;
   if (!ID_SHAPE.test(id)) return jsonError(400, "That isn't a feedback id.");
+  // Read first: deleting the submission takes the list of its screenshots with it. No such table yet means no screenshots.
+  const detail = await prisma.feedbackDetail.findUnique({ where: { feedbackId: id }, select: { imagesJson: true } }).catch(() => null);
   try {
     await prisma.feedback.delete({ where: { id } });
   } catch (err) {
@@ -21,6 +25,7 @@ async function handleDELETE(_request: Request, { params }: { params: Promise<{ i
     if (code === "P2025" || code === "P2021") return jsonError(404, "That feedback is already gone."); // not found / no table yet
     throw err;
   }
+  await deleteFeedbackImages(readImagesJson(detail?.imagesJson));
   return new NextResponse(null, { status: 204 });
 }
 

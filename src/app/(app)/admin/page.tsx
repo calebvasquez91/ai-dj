@@ -42,7 +42,13 @@ export default async function AdminPage() {
           href="/admin/feedback"
           title="Feedback inbox"
           line={o.feedbackCount == null ? "—" : `${o.feedbackCount.toLocaleString("en-US")} ${o.feedbackCount === 1 ? "message" : "messages"}`}
-          detail="What people sent from the feedback pop-up, with the ratings."
+          detail="What people sent from the feedback pop-up, with ratings, screenshots and the fix bot."
+        />
+        <Card
+          href="/admin/interns"
+          title="Interns"
+          line="Clock in/out and reports"
+          detail="Choose which accounts are interns', and see each shift: who, how long they had the app open, and what they reported."
         />
         <Card
           href="/admin/genres"

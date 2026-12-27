@@ -7,6 +7,12 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   findFirst: vi.fn(),
   send: vi.fn(),
+  intern: false,
+  shift: null as object | null,
+  loadClock: vi.fn(),
+  startFix: vi.fn(),
+  saveImages: vi.fn(),
+  deleteImages: vi.fn(),
   afterTasks: [] as (() => Promise<unknown>)[],
 }));
 
@@ -14,6 +20,9 @@ vi.mock("@/auth", () => ({ auth: vi.fn(async () => (mocks.user ? { user: mocks.u
 vi.mock("@/lib/prisma", () => ({
   prisma: { feedback: { create: mocks.create, update: mocks.update, count: mocks.count, findFirst: mocks.findFirst } },
 }));
+vi.mock("@/lib/internShiftServer", () => ({ isInternAccount: async () => mocks.intern, openShift: async () => mocks.shift, loadClock: mocks.loadClock }));
+vi.mock("@/lib/feedbackBot", () => ({ startFix: mocks.startFix }));
+vi.mock("@/lib/feedbackImagesServer", () => ({ saveFeedbackImages: mocks.saveImages, deleteFeedbackImages: mocks.deleteImages }));
 vi.mock("@/lib/mailer", () => ({ sendFeedbackMail: mocks.send }));
 // next/server's after() only works inside a real request; here it just collects the work so a test can run it.
 vi.mock("next/server", async (importOriginal) => {
@@ -40,6 +49,12 @@ beforeEach(() => {
   // A different person per test, so the per-user limit never carries over.
   mocks.user = { id: `u${++n}`, email: "sam@example.com", name: "Sam" };
   mocks.afterTasks.length = 0;
+  mocks.intern = false;
+  mocks.shift = null;
+  mocks.loadClock.mockReset().mockResolvedValue({});
+  mocks.startFix.mockReset().mockResolvedValue("started");
+  mocks.saveImages.mockReset().mockResolvedValue([{ key: "k1", type: "image/png" }]);
+  mocks.deleteImages.mockReset();
   mocks.create.mockReset().mockResolvedValue({ id: "f1" });
   mocks.update.mockReset().mockResolvedValue({});
   mocks.count.mockReset().mockResolvedValue(0);
@@ -69,7 +84,7 @@ describe("POST /api/feedback", () => {
       expect((await POST(post(body))).status, JSON.stringify(body).slice(0, 40)).toBe(400);
     }
     mocks.user = { id: "fresh-for-413", email: "sam@example.com" }; // the five tries above used this test's quota
-    expect((await POST(post({ rating: 3, comment: "x".repeat(9000) }))).status).toBe(413);
+    expect((await POST(post({ rating: 3, comment: "x".repeat(5_000_000) }))).status).toBe(413);
     expect(mocks.create).not.toHaveBeenCalled();
     await runAfter();
     expect(mocks.send).not.toHaveBeenCalled();
@@ -200,5 +215,50 @@ describe("GET /api/feedback", () => {
     const res = await get();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ lastSentAt: null });
+  });
+});
+
+describe("screenshots, intern reports and the fix bot", () => {
+  const png = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString("base64")}`;
+  const onShift = () => {
+    mocks.intern = true;
+    mocks.shift = { id: "s1", name: "Mika" };
+  };
+
+  it("keeps the screenshots with the feedback, and refuses what isn't a picture", async () => {
+    expect((await POST(post({ rating: 3, images: [png] }))).status).toBe(201);
+    expect(mocks.create.mock.calls[0][0].data.detail.create.imagesJson).toContain("k1");
+    expect((await POST(post({ rating: 3, images: ["data:image/png;base64,PHN2Zz4="] }))).status).toBe(400);
+    expect(mocks.saveImages).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes the screenshots again and says so when the feedback can't be saved", async () => {
+    mocks.create.mockRejectedValue(new Error("down"));
+    expect((await POST(post({ rating: 3, images: [png] }))).status).toBe(500);
+    expect(mocks.deleteImages).toHaveBeenCalledWith([{ key: "k1", type: "image/png" }]);
+  });
+
+  it("needs a finding and a comment from an intern on the clock, and files it under their shift", async () => {
+    onShift();
+    expect((await POST(post({ rating: 4 }))).status).toBe(400);
+    expect((await POST(post({ rating: 4, comment: "The skip button does nothing" }))).status).toBe(400);
+    expect((await POST(post({ rating: 4, finding: "issue", comment: "bad" }))).status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect((await POST(post({ rating: 4, finding: "issue", comment: "The skip button does nothing" }))).status).toBe(201);
+    expect(mocks.create.mock.calls[0][0].data.detail.create).toMatchObject({ internName: "Mika", shiftId: "s1", finding: "issue" });
+    expect(mocks.loadClock).toHaveBeenCalled();
+  });
+
+  it("starts the bot by itself only for an intern with something to act on", async () => {
+    await POST(post({ rating: 1, comment: "The skip button does nothing" }));
+    await runAfter();
+    expect(mocks.startFix).not.toHaveBeenCalled(); // anyone can sign up: the owner decides
+    onShift();
+    await POST(post({ rating: 5, finding: "none", comment: "Checked search and playlists" }));
+    await runAfter();
+    expect(mocks.startFix).not.toHaveBeenCalled();
+    await POST(post({ rating: 2, finding: "issue", comment: "The skip button does nothing" }));
+    await runAfter();
+    expect(mocks.startFix).toHaveBeenCalledExactlyOnceWith("f1", "auto");
   });
 });
