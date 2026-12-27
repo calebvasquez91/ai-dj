@@ -63,7 +63,7 @@ import { planScratchOverSong } from "@/lib/scratch";
 import { playScratch } from "@/lib/scratchAudio";
 import { useDjMoveLoop } from "@/components/useDjMoveLoop";
 import { useDjMoves } from "@/lib/djMovesStore";
-import { isStuckMuted, looksMuted, rmsLevel, shouldResumeContext, wakeVerdict } from "@/lib/backgroundAudio";
+import { WAKE_AUDIO_EVENT, interruptionResumable, isStuckMuted, looksMuted, rmsLevel, shouldRestartDeck, shouldResumeContext, wakeVerdict } from "@/lib/backgroundAudio";
 import { TRANSITION_FX_ENABLED, buildSyncReport } from "@/lib/syncEngine";
 import {
   SONG_SYNC_CROSSFADE_BARS,
@@ -509,10 +509,29 @@ const AMBIENT_CROSSFADE_LEAD_SEC = 2;
 /** The URL a deck plays or decodes for a song: its built instrumental when Instrumental mode is on and one exists, else the song itself (always the song while VOCAL_SPLIT_ENABLED is off). */
 const playUrl = (track: { id: string; sourceUrl: string }): string => playbackUrl(track, useStore.getState());
 
+/**
+ * The app paused itself because the system took the audio (a long phone call, another app) and the audio is back: play again,
+ * unless the user has touched play or pause since (that clears the mark) or too long has passed. Plain function, so the audio
+ * context's own listener can call it.
+ */
+function resumeAfterInterruption(interruptedAt: { current: number | null }) {
+  const at = interruptedAt.current;
+  if (at == null) return;
+  const state = useStore.getState();
+  if (!interruptionResumable(at, performance.now()) || state.isPlaying || !state.currentTrack) {
+    interruptedAt.current = null;
+    return;
+  }
+  interruptedAt.current = null;
+  useStore.setState({ isPlaying: true });
+}
+
 export function DualDeckStage() {
   const audioARef = useRef<HTMLAudioElement>(null);
   const audioBRef = useRef<HTMLAudioElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  /** When the app paused itself because the system stopped the audio (performance.now()), or null: the mark that lets the music start again when the audio comes back. */
+  const interruptedAtRef = useRef<number | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
   const deckNodesRef = useRef<Record<DeckId, DeckNodes | null>>({ A: null, B: null });
   // Survives the graph-building effect's cleanup (see below) so React
@@ -1378,6 +1397,8 @@ export function DualDeckStage() {
       // wake it as soon as it stops, and again on every touch, return to the page and tick (wakeAudioContext below).
       ctx.addEventListener("statechange", () => {
         if (shouldResumeContext(ctx.state, useStore.getState().isPlaying)) ctx.resume().catch(() => {});
+        // The OS gave the audio back (a call ended) after the app had paused itself: carry on.
+        if (ctx.state === "running") resumeAfterInterruption(interruptedAtRef);
       });
       // Load the tempo/pitch stretcher worklet now so voices created later (synchronously) can use it; if it is
       // unavailable they fall back to the main-thread voice.
@@ -5166,6 +5187,24 @@ export function DualDeckStage() {
     const muteProbe = new Float32Array(256);
 
     /**
+     * A deck's <audio> element the system paused (an interruption pauses it and nothing restarts it, so the app says
+     * "playing" and is silent): play it again, unless a transition or move has taken the track over on purpose.
+     */
+    function restartPausedDeck() {
+      const state = useStore.getState();
+      const el = deckEl(activeDeckRef.current);
+      if (!el || state.currentTrack?.source !== "local") return;
+      const busy =
+        transitionRef.current != null || mashupRef.current != null || loopRef.current != null || manualLoopRef.current != null ||
+        backspinRef.current != null || tempoRampRef.current != null || reverseRef.current != null || songSyncRef.current != null ||
+        songSyncStartingRef.current || tempoRampStartingRef.current || reverseStartingRef.current || mashupStartingRef.current ||
+        vocalMashupPrepRef.current || (insertRef.current != null && insertRef.current.status !== "off") || crossSourceFadeTimeoutRef.current != null;
+      if (!shouldRestartDeck({ wantPlaying: state.isPlaying, paused: el.paused, ended: el.ended, hasSource: el.getAttribute("src") != null, busy })) return;
+      audioCtxRef.current?.resume().catch(() => {});
+      el.play().catch(() => {});
+    }
+
+    /**
      * Wakes an audio context the OS stopped, and drops a Song Sync morph the stop left stranded. What counts as a stop
      * is decided by wakeVerdict from the two clocks: the audio clock (ctx.currentTime) against real time, so a page whose
      * main thread merely hung for a few seconds (the audio thread carried on) is not mistaken for a suspended context.
@@ -5201,6 +5240,8 @@ export function DualDeckStage() {
         }
         audioStoppedSinceMs = null;
         useStore.setState({ isPlaying: false });
+        // Marked after the pause (any change of isPlaying clears the mark): when the audio comes back, the music does too.
+        interruptedAtRef.current = now;
         if (verdict.dropMorph) cancelSongSync();
         return;
       }
@@ -5209,8 +5250,11 @@ export function DualDeckStage() {
         ctx.resume().catch(() => {});
         return;
       }
+      const recovered = audioStoppedSinceMs != null;
       audioStoppedSinceMs = null;
       if (verdict.dropMorph) cancelSongSync();
+      // The sound is back after a stop, or the page is being touched or returned to: an element the system paused starts again.
+      if (recovered || userBack) restartPausedDeck();
     }
 
     /**
@@ -5263,10 +5307,21 @@ export function DualDeckStage() {
 
     // Coming back to the page, or touching it, is the moment a browser that refused to restart the audio will allow it.
     const onWake = () => wakeAudioContext(true);
-    document.addEventListener("visibilitychange", onWake);
-    window.addEventListener("pageshow", onWake);
-    window.addEventListener("focus", onWake);
+    // Returning to the app after a call also brings back music the app paused itself; merely touching the page does not.
+    const onReturn = () => {
+      wakeAudioContext(true);
+      if (document.visibilityState === "visible") resumeAfterInterruption(interruptedAtRef);
+    };
+    // The lock screen's or a Bluetooth device's Play: answered inside the press, where the browser allows the sound to start.
+    const onWakeAudio = () => {
+      audioCtxRef.current?.resume().catch(() => {});
+      restartPausedDeck();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    window.addEventListener("focus", onReturn);
     window.addEventListener("pointerdown", onWake, true);
+    window.addEventListener(WAKE_AUDIO_EVENT, onWakeAudio);
 
     const interval = setInterval(() => {
       if (useStore.getState().currentTrack?.source !== "local") return; // owned by YouTubeDeckStage
@@ -5301,6 +5356,8 @@ export function DualDeckStage() {
     }, 500);
 
     const unsubscribe = useStore.subscribe((state, prevState) => {
+      // Play or pause (the user's, or the lock screen's) settles the question: no automatic resume after that.
+      if (state.isPlaying !== prevState.isPlaying) interruptedAtRef.current = null;
       // "Halloween Layers" sliders: apply to the live gain nodes right away
       // instead of waiting for the next 500ms tick.
       if (state.ambienceLevel !== prevState.ambienceLevel) applyAmbientDuck();
@@ -5453,10 +5510,11 @@ export function DualDeckStage() {
 
     return () => {
       clearInterval(interval);
-      document.removeEventListener("visibilitychange", onWake);
-      window.removeEventListener("pageshow", onWake);
-      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+      window.removeEventListener("focus", onReturn);
       window.removeEventListener("pointerdown", onWake, true);
+      window.removeEventListener(WAKE_AUDIO_EVENT, onWakeAudio);
       unsubscribe();
       if (transitionRef.current?.tickIntervalId != null) {
         clearInterval(transitionRef.current.tickIntervalId);
