@@ -5,7 +5,7 @@ import { formatFeedbackEmail, parseFeedbackBody } from "@/lib/feedback";
 import { startFix } from "@/lib/feedbackBot";
 import { MAX_BODY_WITH_IMAGES, parseImages, type StoredImage } from "@/lib/feedbackImages";
 import { deleteFeedbackImages, saveFeedbackImages } from "@/lib/feedbackImagesServer";
-import { isFinding, mainFinding, reportProblem } from "@/lib/internShift";
+import { isFinding, isInternName, mainFinding, reportProblem } from "@/lib/internShift";
 import { isInternAccount, loadClock, openShift } from "@/lib/internShiftServer";
 import { sendFeedbackMail } from "@/lib/mailer";
 import { prisma } from "@/lib/prisma";
@@ -46,9 +46,9 @@ function appVersion(): string {
 }
 
 /**
- * POST /api/feedback { rating: 1-5, comment?: string, page?: "/path", images?: data URLs, finding?: "issue" | "improvement" | "none" }
+ * POST /api/feedback { rating: 1-5, comment?: string, page?: "/path", images?: data URLs, finding?: "issue" | "improvement" | "none", intern?: name }
  *
- * From an intern who is clocked in it is a report: it needs a finding and a comment, is filed under the name they clocked in with, and closes
+ * From an intern who is clocked in (`intern`: the name, as interns can share an account) it is a report: it needs a finding and a comment, is filed under the name they clocked in with, and closes
  * their shift if the 30 minutes are done. An intern's report of something to fix or improve also starts the fix bot.
  *
  * Keeps a copy in the database and emails the owner. With the copy saved the person is answered at once and the email
@@ -61,8 +61,6 @@ async function handlePOST(request: Request) {
   const userId = session.user?.id;
   if (!userId) return unauthorized();
   const intern = await isInternAccount(userId).catch(() => false);
-  const shift = intern ? await openShift(userId) : null;
-  if (!(shift ? internLimiter : limiter).take(userId)) return jsonError(429, "You've sent a lot of feedback just now. Thank you, please try again later.");
 
   const text = await request.text().catch(() => "");
   if (text.length > MAX_BODY_WITH_IMAGES) return jsonError(413, "That's too long to send.");
@@ -72,6 +70,10 @@ async function handlePOST(request: Request) {
   } catch {
     // falls through to the 400 below
   }
+  const claimed = (body as { intern?: unknown } | null)?.intern;
+  const name = intern && isInternName(claimed) ? claimed : null;
+  const shift = await openShift(userId, name);
+  if (!(shift ? internLimiter.take(`${userId}:${name}`) : limiter.take(userId))) return jsonError(429, "You've sent a lot of feedback just now. Thank you, please try again later.");
   const parsed = parseFeedbackBody(body);
   if (!parsed.ok) return jsonError(400, parsed.error);
   const { rating, comment, page } = parsed.value;
@@ -149,7 +151,7 @@ async function handlePOST(request: Request) {
     after(notifyOwner);
     // Something to act on: words or a picture, and not a report that all is well.
     if (intern && finding !== "none" && (comment || stored.length > 0)) after(() => startFix(id, "auto").catch((err) => console.error("[feedback] could not start the bot:", err)));
-    if (shift) await loadClock(userId).catch((err) => console.error("[feedback] could not update the shift:", err)); // closes it when its time is served
+    if (shift) await loadClock(userId, name).catch((err) => console.error("[feedback] could not update the shift:", err)); // closes it when its time is served
     return NextResponse.json({ ok: true }, { status: 201 });
   }
   if (!(await notifyOwner())) return jsonError(500, "Couldn't send your feedback. Please try again in a bit.");

@@ -122,8 +122,10 @@ export interface ShiftView {
 export interface ClockState {
   isIntern: boolean;
   shift: ShiftView | null;
+  /** With no shift of its own here: the names on this account that are on the clock on another device. */
+  onClock: string[];
 }
-export const NO_CLOCK: ClockState = { isIntern: false, shift: null };
+export const NO_CLOCK: ClockState = { isIntern: false, shift: null, onClock: [] };
 
 export const timeServed = (activeSec: number) => activeSec >= SHIFT_MIN_SEC;
 

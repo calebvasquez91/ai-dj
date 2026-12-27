@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AnchoredMenu } from "@/components/AnchoredMenu";
 import { ChevronDownIcon } from "@/components/Icons";
 import { useFeedbackUi } from "@/lib/feedbackUi";
-import { secondsNow, useInternClock } from "@/lib/internClock";
+import { NAME_KEY, NameTaken, secondsNow, useInternClock } from "@/lib/internClock";
 import { BEAT_MS, INTERN_NAMES, SHIFT_MIN_MINUTES, reportIsDue, timeLeft, timeServed, type InternName } from "@/lib/internShift";
 
 /**
@@ -20,6 +20,12 @@ export function InternClockHost() {
 
   useEffect(() => {
     void load();
+    // Another tab clocked someone in or out: this one follows at once.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === NAME_KEY) void load();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [load]);
 
   useEffect(() => {
@@ -58,6 +64,7 @@ function TimeLeft() {
 /** The name menu, in the style of an iPhone pop-up menu: a rounded, blurred card of rows split by hairlines. */
 function NameMenu({ anchorRef, onPick, onClose }: { anchorRef: React.RefObject<HTMLElement | null>; onPick: (name: InternName) => void; onClose: () => void }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const onClock = useInternClock((s) => s.onClock);
   useEffect(() => {
     // The menu is placed on screen in its first frame and can't take focus before that.
     const frame = requestAnimationFrame(() => listRef.current?.querySelector("button")?.focus());
@@ -87,9 +94,10 @@ function NameMenu({ anchorRef, onPick, onClose }: { anchorRef: React.RefObject<H
             type="button"
             role="menuitem"
             onClick={() => onPick(name)}
-            className="min-h-11 px-4 text-left text-[17px] outline-none hover:bg-surface-hover focus-visible:bg-surface-hover active:bg-surface-hover"
+            className="flex min-h-11 items-center justify-between gap-3 px-4 text-left text-[17px] outline-none hover:bg-surface-hover focus-visible:bg-surface-hover active:bg-surface-hover"
           >
             {name}
+            {onClock.includes(name) && <span className="text-xs text-muted">On the clock</span>}
           </button>
         ))}
       </div>
@@ -108,6 +116,8 @@ export function InternClock() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [early, setEarly] = useState(false);
+  /** A name that turned out to be on the clock already: is it them, on another device? */
+  const [asking, setAsking] = useState<InternName | null>(null);
   const nameRef = useRef<HTMLButtonElement>(null);
   const labelId = useId();
   if (!isIntern) return null;
@@ -118,20 +128,42 @@ export function InternClock() {
     try {
       await action();
     } catch (err) {
+      if (err instanceof NameTaken) return;
       setError(err instanceof Error ? err.message : "That didn't work. Please try again.");
     } finally {
       setBusy(false);
     }
   }
 
-  function pick(name: InternName) {
+  function openMenu() {
+    setAsking(null);
+    void useInternClock.getState().load(); // who is on the clock right now
+    setPicking(true);
+  }
+
+  function pick(name: InternName, join = false) {
     setPicking(false);
     setEarly(false);
-    void run(() => useInternClock.getState().clockIn(name));
+    setAsking(null);
+    void run(() =>
+      useInternClock
+        .getState()
+        .clockIn(name, join)
+        .catch((err) => {
+          if (err instanceof NameTaken) setAsking(name);
+          throw err;
+        })
+    );
+  }
+
+  function leave() {
+    setEarly(false);
+    setError(null);
+    useInternClock.getState().leave();
   }
 
   function toggle() {
-    if (!shift) return setPicking(true);
+    if (!shift) return openMenu();
     if (!timeServed(shift.activeSec)) return setEarly(true);
     if (!shift.reported) return useFeedbackUi.getState().openFeedback("shift");
     void run(() => useInternClock.getState().clockOut());
@@ -158,9 +190,14 @@ export function InternClock() {
       <div className="flex min-h-12 items-center justify-between gap-3 px-4 py-2 text-sm">
         <span>Intern</span>
         {shift ? (
-          <span className="text-muted">{shift.name}</span>
+          <span className="flex items-center gap-3 text-muted">
+            {shift.name}
+            <button type="button" onClick={leave} disabled={busy} className="rounded-md py-1 text-accent">
+              Not you?
+            </button>
+          </span>
         ) : (
-          <button ref={nameRef} type="button" onClick={() => setPicking((v) => !v)} disabled={busy} aria-haspopup="menu" aria-expanded={picking} className="flex items-center gap-1 rounded-md text-accent">
+          <button ref={nameRef} type="button" onClick={() => (picking ? setPicking(false) : openMenu())} disabled={busy} aria-haspopup="menu" aria-expanded={picking} className="flex items-center gap-1 rounded-md text-accent">
             Choose your name
             <ChevronDownIcon size={16} />
           </button>
@@ -181,6 +218,21 @@ export function InternClock() {
           </>
         )}
       </p>
+      {asking && !shift && (
+        <div role="alert" className="flex flex-col gap-2 px-4 py-3 text-sm">
+          <p>
+            {asking} is already on the clock. Is this you, on another device or from earlier?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => pick(asking, true)} disabled={busy} className="btn-outline !px-3 !py-1.5 text-xs">
+              Yes, I&apos;m {asking}
+            </button>
+            <button type="button" onClick={openMenu} disabled={busy} className="btn-outline !px-3 !py-1.5 text-xs">
+              No, choose again
+            </button>
+          </div>
+        </div>
+      )}
       {early && shift && (
         <p role="status" className="px-4 py-2.5 text-xs text-accent-pink">
           You can clock out after {SHIFT_MIN_MINUTES} minutes in the app.
