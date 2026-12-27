@@ -37,7 +37,8 @@ export function NavRail() {
   return (
     <nav
       aria-label="Main"
-      className="hidden w-16 shrink-0 flex-col items-center gap-1 border-r border-border/10 surface-glass py-3 pl-[env(safe-area-inset-left)] tablet:flex desktop:hidden"
+      // Layered above the page for the account card, like TopBar's header, and above that header too: on a short screen the card reaches up to it.
+      className="relative z-[35] hidden w-16 shrink-0 flex-col items-center gap-1 border-r border-border/10 surface-glass py-3 pl-[env(safe-area-inset-left)] tablet:flex desktop:hidden"
     >
       <Link href="/" aria-label="Que DJ, go to Home" className="wordmark mb-2 text-center text-sm leading-tight">
         Que DJ
