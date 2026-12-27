@@ -13,6 +13,7 @@ import { getPadOutput, setFallbackVolume } from "@/lib/padOutput";
 import { isHalloweenFx } from "@/lib/fxAffinity";
 import { SPOOKY_FX_BASE_GAIN } from "@/lib/spookyFx";
 import { scaledFxGain } from "@/lib/layerMix";
+import { SETTLE_INTERRUPTION_EVENT } from "@/lib/backgroundAudio";
 
 /**
  * The sound of the DJ board. Renders nothing; always mounted (the deck engine is only there while a song is loaded, and the pads must work without one). It makes the pad player
@@ -29,11 +30,14 @@ export function DjBoardAudio() {
       if (!res.ok) throw new Error(`FX fetch failed (${res.status})`);
       return output.ctx.decodeAudioData(await res.arrayBuffer());
     };
+    // Trying a sound after a call paused the music must not bring the song back with it.
+    const onWake = () => window.dispatchEvent(new Event(SETTLE_INTERRUPTION_EVENT));
     const player = createPadPlayer({
       getContext: () => (getPadOutput()?.ctx as unknown as PadAudioContext | undefined) ?? null,
       getDestination: () => getPadOutput()?.master ?? null,
       getLevel: () => scaledFxGain(SPOOKY_FX_BASE_GAIN, useStore.getState().fxLevel),
       decode: decodeUrl,
+      onWake,
     });
     // The turntable disc: its own voice, on the same output as the pads. Handed to the disc on the board through platterBridge. Its volume is the Settings "Scratch volume" (the person's own scratch follows
     // the same slider as the Auto DJ's), read on every move so the slider applies at once.
@@ -45,6 +49,7 @@ export function DjBoardAudio() {
         moves.load(); // the saved settings are read once, the first time they are needed
         return moves.settings.scratchVolume;
       },
+      onWake,
     });
     setPlatterPlayer(platter);
 

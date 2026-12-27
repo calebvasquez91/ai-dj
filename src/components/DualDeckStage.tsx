@@ -63,7 +63,7 @@ import { planScratchOverSong } from "@/lib/scratch";
 import { playScratch } from "@/lib/scratchAudio";
 import { useDjMoveLoop } from "@/components/useDjMoveLoop";
 import { useDjMoves } from "@/lib/djMovesStore";
-import { WAKE_AUDIO_EVENT, interruptionResumable, isStuckMuted, looksMuted, rmsLevel, shouldRestartDeck, shouldResumeContext, wakeVerdict } from "@/lib/backgroundAudio";
+import { SETTLE_INTERRUPTION_EVENT, WAKE_AUDIO_EVENT, interruptionResumable, isStuckMuted, looksMuted, rmsLevel, shouldRestartDeck, shouldResumeContext, wakeVerdict } from "@/lib/backgroundAudio";
 import { TRANSITION_FX_ENABLED, buildSyncReport } from "@/lib/syncEngine";
 import {
   SONG_SYNC_CROSSFADE_BARS,
@@ -518,7 +518,7 @@ function resumeAfterInterruption(interruptedAt: { current: number | null }) {
   const at = interruptedAt.current;
   if (at == null) return;
   const state = useStore.getState();
-  if (!interruptionResumable(at, performance.now()) || state.isPlaying || !state.currentTrack) {
+  if (!interruptionResumable(at, Date.now()) || state.isPlaying || !state.currentTrack) {
     interruptedAt.current = null;
     return;
   }
@@ -530,7 +530,7 @@ export function DualDeckStage() {
   const audioARef = useRef<HTMLAudioElement>(null);
   const audioBRef = useRef<HTMLAudioElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  /** When the app paused itself because the system stopped the audio (performance.now()), or null: the mark that lets the music start again when the audio comes back. */
+  /** When the app paused itself because the system stopped the audio (Date.now()), or null: the mark that lets the music start again when the audio comes back. */
   const interruptedAtRef = useRef<number | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
   const deckNodesRef = useRef<Record<DeckId, DeckNodes | null>>({ A: null, B: null });
@@ -5241,7 +5241,7 @@ export function DualDeckStage() {
         audioStoppedSinceMs = null;
         useStore.setState({ isPlaying: false });
         // Marked after the pause (any change of isPlaying clears the mark): when the audio comes back, the music does too.
-        interruptedAtRef.current = now;
+        interruptedAtRef.current = Date.now();
         if (verdict.dropMorph) cancelSongSync();
         return;
       }
@@ -5322,6 +5322,10 @@ export function DualDeckStage() {
     window.addEventListener("focus", onReturn);
     window.addEventListener("pointerdown", onWake, true);
     window.addEventListener(WAKE_AUDIO_EVENT, onWakeAudio);
+    const onSettleInterruption = () => {
+      interruptedAtRef.current = null;
+    };
+    window.addEventListener(SETTLE_INTERRUPTION_EVENT, onSettleInterruption);
 
     const interval = setInterval(() => {
       if (useStore.getState().currentTrack?.source !== "local") return; // owned by YouTubeDeckStage
@@ -5515,6 +5519,7 @@ export function DualDeckStage() {
       window.removeEventListener("focus", onReturn);
       window.removeEventListener("pointerdown", onWake, true);
       window.removeEventListener(WAKE_AUDIO_EVENT, onWakeAudio);
+      window.removeEventListener(SETTLE_INTERRUPTION_EVENT, onSettleInterruption);
       unsubscribe();
       if (transitionRef.current?.tickIntervalId != null) {
         clearInterval(transitionRef.current.tickIntervalId);

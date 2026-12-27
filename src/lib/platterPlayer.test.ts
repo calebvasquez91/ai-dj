@@ -8,6 +8,7 @@ function fake() {
   const now = 0;
   let suspended = false;
   let resumed = 0;
+  let woken = 0;
   const ctx: PlatterAudioContext = {
     get currentTime() {
       return now;
@@ -84,6 +85,7 @@ function fake() {
     getContext: () => ctx,
     getDestination: () => ({}),
     getLevel: () => 0.5,
+    onWake: () => woken++,
     requestFrame: (cb) => frames.push(cb),
     cancelFrame: (h) => {
       frames[h - 1] = () => undefined;
@@ -94,6 +96,7 @@ function fake() {
     sources,
     gainRamps,
     resumed: () => resumed,
+    woken: () => woken,
     suspend: () => (suspended = true),
     runFrames: (n: number) => {
       for (let i = 0; i < n; i++) {
@@ -146,11 +149,14 @@ describe("the turntable disc's player", () => {
   });
 
   it("wakes a suspended audio context on a spin", () => {
-    const { player, suspend, resumed } = fake();
+    const { player, suspend, resumed, woken } = fake();
     player.setRecord(record(), 1000);
+    player.spin(0.3, 0.016);
+    expect(woken()).toBe(0);
     suspend();
     player.spin(0.3, 0.016);
     expect(resumed()).toBe(1);
+    expect(woken()).toBe(1);
   });
 
   it("drops the oldest grains rather than piling up when moves come faster than they can play", () => {

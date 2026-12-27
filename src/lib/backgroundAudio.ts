@@ -109,13 +109,20 @@ export function wakeVerdict(i: WakeInput): { resume: boolean; dropMorph: boolean
 export const WAKE_AUDIO_EVENT = "quedj:wake-audio";
 
 /**
+ * Sent on window when the user has settled a pause the app made for an interruption, in a way that does not change `isPlaying`: Pause or Stop on
+ * the lock screen or a headset while the app is already paused, or a DJ pad or the disc waking the audio for its own sound. The music then waits
+ * for Play instead of coming back by itself.
+ */
+export const SETTLE_INTERRUPTION_EVENT = "quedj:settle-interruption";
+
+/**
  * How long after the app paused itself because the system took the audio away (a phone call, another app) a return of the
  * audio still brings the music back by itself. Past it the stop is treated as the user's own: coming back to the app an
  * hour later must not start music nobody asked for.
  */
 export const AUTO_RESUME_WINDOW_MS = 30 * 60 * 1000;
 
-/** Whether an interruption that began at `interruptedAtMs` (null: none) can still be answered with an automatic resume at `nowMs`. */
+/** Whether an interruption that began at `interruptedAtMs` (null: none) can still be answered with an automatic resume at `nowMs`. Both are Date.now() times: performance.now() may stand still while a phone sleeps. */
 export function interruptionResumable(interruptedAtMs: number | null, nowMs: number): boolean {
   return interruptedAtMs != null && nowMs >= interruptedAtMs && nowMs - interruptedAtMs <= AUTO_RESUME_WINDOW_MS;
 }

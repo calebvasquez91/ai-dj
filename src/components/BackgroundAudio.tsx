@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { useStore } from "@/lib/store";
-import { WAKE_AUDIO_EVENT, mediaPositionState, silentWavDataUri } from "@/lib/backgroundAudio";
+import { SETTLE_INTERRUPTION_EVENT, WAKE_AUDIO_EVENT, mediaPositionState, silentWavDataUri } from "@/lib/backgroundAudio";
 
 /** The Media Session API and the iOS audio session are not in every TypeScript DOM lib; typed here for what is used. */
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
@@ -16,8 +16,9 @@ type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
  *    Song Sync morph the playing track is handed from its <audio> element to the stretcher, so for several bars no media
  *    element was playing at all — which is when a locked phone stopped counting the page as playing audio and muted it
  *    while the app's own clock carried on. The keep-alive element is always there to be that media. It also keeps going while
- *    the music is paused (and after a call or notification pauses it): a phone only sends the lock screen's and a Bluetooth
- *    device's Play button to a page that still has live media, so a paused page used to lose those buttons.
+ *    the music is paused: a phone only sends the lock screen's and a Bluetooth device's Play button to a page that still has
+ *    live media, so a paused page used to lose those buttons. Once something else has stopped it, though, it is started again
+ *    only while the music plays: starting it takes the phone's audio from whatever other app is playing.
  * 3. The Media Session API tells the OS what is playing: title, artist, artwork, position, and play / pause / next /
  *    previous / seek buttons for the lock screen, notification shade, headphones and car.
  *
@@ -43,8 +44,9 @@ export function BackgroundAudio() {
     }
   }, []);
 
-  // (2) The keep-alive element follows the song, not the play button, and is started again by the next touch, the return to the
-  // page or the element's own pause if the browser or a phone call stopped it.
+  // (2) The keep-alive element starts with the music and is left running through a pause. If the browser or a phone call stopped it,
+  // the next touch or the return to the page starts it again, but only while music is meant to be playing: a paused app must not
+  // take the audio from another one just by being looked at.
   useEffect(() => {
     const el = keepAliveRef.current;
     if (!el) return;
@@ -55,6 +57,7 @@ export function BackgroundAudio() {
       el.pause();
       return;
     }
+    if (!isPlaying) return;
     start();
     const retry = () => {
       if (document.visibilityState === "visible") start();
@@ -71,7 +74,7 @@ export function BackgroundAudio() {
       window.removeEventListener("focus", retry);
       document.removeEventListener("visibilitychange", retry);
     };
-  }, [wantSession]);
+  }, [wantSession, isPlaying]);
 
   // (3a) What is playing.
   useEffect(() => {
@@ -119,6 +122,11 @@ export function BackgroundAudio() {
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     const session = navigator.mediaSession;
+    const pause = () => {
+      useStore.setState({ isPlaying: false });
+      // The app may already be paused for a call, so this press changes nothing in the store: say that the user wants it to stay paused.
+      window.dispatchEvent(new Event(SETTLE_INTERRUPTION_EVENT));
+    };
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
       ["play", () => {
         useStore.setState((s) => (s.currentTrack ? { isPlaying: true } : s));
@@ -127,8 +135,8 @@ export function BackgroundAudio() {
         keepAliveRef.current?.play().catch(() => {});
         window.dispatchEvent(new Event(WAKE_AUDIO_EVENT));
       }],
-      ["pause", () => useStore.setState({ isPlaying: false })],
-      ["stop", () => useStore.setState({ isPlaying: false })],
+      ["pause", pause],
+      ["stop", pause],
       ["nexttrack", () => useStore.getState().next()],
       ["previoustrack", () => useStore.getState().previous()],
       ["seekto", (details) => {

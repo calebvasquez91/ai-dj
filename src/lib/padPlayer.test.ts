@@ -56,7 +56,7 @@ function fakeAudio() {
   return { ctx, log, sources, gains, setTime: (t: number) => (now = t) };
 }
 
-function makePlayer(opts: { decodeDelay?: boolean; failUrls?: string[] } = {}) {
+function makePlayer(opts: { decodeDelay?: boolean; failUrls?: string[]; onWake?: () => void } = {}) {
   const audio = fakeAudio();
   const decoded: string[] = [];
   const waiting: (() => void)[] = [];
@@ -65,6 +65,7 @@ function makePlayer(opts: { decodeDelay?: boolean; failUrls?: string[] } = {}) {
     getContext: () => ctx,
     getDestination: () => ({}),
     getLevel: () => 0.7,
+    onWake: opts.onWake,
     decode: (url) =>
       new Promise((resolve, reject) => {
         decoded.push(url);
@@ -167,6 +168,17 @@ describe("a pad press (the stutter)", () => {
     };
     await player.pressPad(0, "fx", "u1");
     expect(resumed).toBe(1);
+  });
+
+  it("says so before waking a suspended context, and only then", async () => {
+    const order: string[] = [];
+    const { player, audio } = makePlayer({ onWake: () => order.push("onWake") });
+    audio.ctx.resume = async () => void order.push("resume");
+    await player.pressPad(0, "fx", "u1");
+    expect(order).toEqual([]);
+    (audio.ctx as { state: string }).state = "suspended";
+    await player.pressPad(0, "fx", "u1");
+    expect(order).toEqual(["onWake", "resume"]);
   });
 });
 
