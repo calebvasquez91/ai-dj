@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { DESKTOP_MEDIA_QUERY, TABLET_MEDIA_QUERY } from "@/lib/viewport";
+import { DESKTOP_MEDIA_QUERY, LANDSCAPE_CONSOLE_MEDIA_QUERY, TABLET_MEDIA_QUERY } from "@/lib/viewport";
 
 /** Whether a media query matches, tracking resizes and rotation; false on the server (so the phone layout renders first). */
 export function useMediaQuery(query: string): boolean {
@@ -23,6 +23,11 @@ export function useMediaQuery(query: string): boolean {
 /** True from the desktop width up (1024px). */
 export function useIsDesktop(): boolean {
   return useMediaQuery(DESKTOP_MEDIA_QUERY);
+}
+
+/** True on a phone or touch tablet held sideways (or any short landscape window): the DJ board becomes the full-screen console. False on the server. */
+export function useIsLandscapeConsole(): boolean {
+  return useMediaQuery(LANDSCAPE_CONSOLE_MEDIA_QUERY);
 }
 
 /** True below the tablet width (600px): the phone layout. True on the server, where nothing can be measured. */

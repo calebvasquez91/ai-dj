@@ -3,6 +3,7 @@ import { DM_Sans, Space_Mono, Bungee } from "next/font/google";
 import "./globals.css";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { ThemeInit } from "@/components/ThemeInit";
+import { ZoomLock } from "@/components/ZoomLock";
 import { THEME_COLORS, themeInitScript } from "@/lib/theme";
 
 // Runs before first paint so the chosen theme never flashes the wrong one on load: lib/theme.ts reads the stored choice
@@ -44,6 +45,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // A fixed screen: the page cannot be pinched or double-tapped bigger (ZoomLock and globals.css cover the browsers that ignore this).
+  maximumScale: 1,
+  userScalable: false,
   // The browser's own chrome (Android address bar, iOS Safari's tinted status area) follows the app's own theme choice,
   // not the phone's: lib/theme.ts re-tints this tag when the theme changes (and the script above does on load). Dark is
   // the default, so that is what the server renders.
@@ -80,6 +84,7 @@ export default function RootLayout({
       <body className="h-dvh flex flex-col overflow-hidden">
         <ServiceWorkerRegister />
         <ThemeInit />
+        <ZoomLock />
         {children}
       </body>
     </html>

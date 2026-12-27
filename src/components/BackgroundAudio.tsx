@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { useStore } from "@/lib/store";
-import { mediaPositionState, silentWavDataUri } from "@/lib/backgroundAudio";
+import { SETTLE_INTERRUPTION_EVENT, WAKE_AUDIO_EVENT, mediaPositionState, silentWavDataUri } from "@/lib/backgroundAudio";
 
 /** The Media Session API and the iOS audio session are not in every TypeScript DOM lib; typed here for what is used. */
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
@@ -12,10 +12,13 @@ type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
  *
  * 1. The iOS audio session is set to "playback" (Safari 16.4+), the category music apps use, so Web Audio keeps running
  *    with the screen locked and the silent switch on.
- * 2. A hidden, silent, looping <audio> element plays whenever music does. The mix runs through Web Audio, and during a
+ * 2. A hidden, silent, looping <audio> element plays whenever a song is loaded, playing or paused. The mix runs through Web Audio, and during a
  *    Song Sync morph the playing track is handed from its <audio> element to the stretcher, so for several bars no media
  *    element was playing at all — which is when a locked phone stopped counting the page as playing audio and muted it
- *    while the app's own clock carried on. The keep-alive element is always there to be that media.
+ *    while the app's own clock carried on. The keep-alive element is always there to be that media. It also keeps going while
+ *    the music is paused: a phone only sends the lock screen's and a Bluetooth device's Play button to a page that still has
+ *    live media, so a paused page used to lose those buttons. Once something else has stopped it, though, it is started again
+ *    only while the music plays: starting it takes the phone's audio from whatever other app is playing.
  * 3. The Media Session API tells the OS what is playing: title, artist, artwork, position, and play / pause / next /
  *    previous / seek buttons for the lock screen, notification shade, headphones and car.
  *
@@ -27,7 +30,8 @@ export function BackgroundAudio() {
   const currentTimeSec = useStore((s) => s.currentTimeSec);
   const keepAliveRef = useRef<HTMLAudioElement>(null);
   const silence = useMemo(() => silentWavDataUri(), []);
-  const wantSound = isPlaying && currentTrack != null;
+  // The keep-alive element runs whenever there is a song to control, not only while it plays (see (2) above).
+  const wantSession = currentTrack != null;
 
   // (1) The audio session category.
   useEffect(() => {
@@ -40,30 +44,37 @@ export function BackgroundAudio() {
     }
   }, []);
 
-  // (2) The keep-alive element follows play/pause, and is started again by the next touch if the browser refused it.
+  // (2) The keep-alive element starts with the music and is left running through a pause. If the browser or a phone call stopped it,
+  // the next touch or the return to the page starts it again, but only while music is meant to be playing: a paused app must not
+  // take the audio from another one just by being looked at.
   useEffect(() => {
     const el = keepAliveRef.current;
     if (!el) return;
     function start() {
       if (el && el.paused) el.play().catch(() => {});
     }
-    if (!wantSound) {
+    if (!wantSession) {
       el.pause();
       return;
     }
+    if (!isPlaying) return;
     start();
     const retry = () => {
       if (document.visibilityState === "visible") start();
     };
     window.addEventListener("pointerdown", retry, true);
     window.addEventListener("keydown", retry, true);
+    window.addEventListener("pageshow", retry);
+    window.addEventListener("focus", retry);
     document.addEventListener("visibilitychange", retry);
     return () => {
       window.removeEventListener("pointerdown", retry, true);
       window.removeEventListener("keydown", retry, true);
+      window.removeEventListener("pageshow", retry);
+      window.removeEventListener("focus", retry);
       document.removeEventListener("visibilitychange", retry);
     };
-  }, [wantSound]);
+  }, [wantSession, isPlaying]);
 
   // (3a) What is playing.
   useEffect(() => {
@@ -111,10 +122,21 @@ export function BackgroundAudio() {
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     const session = navigator.mediaSession;
+    const pause = () => {
+      useStore.setState({ isPlaying: false });
+      // The app may already be paused for a call, so this press changes nothing in the store: say that the user wants it to stay paused.
+      window.dispatchEvent(new Event(SETTLE_INTERRUPTION_EVENT));
+    };
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ["play", () => useStore.setState((s) => (s.currentTrack ? { isPlaying: true } : s))],
-      ["pause", () => useStore.setState({ isPlaying: false })],
-      ["stop", () => useStore.setState({ isPlaying: false })],
+      ["play", () => {
+        useStore.setState((s) => (s.currentTrack ? { isPlaying: true } : s));
+        // Inside the button press itself: the browser lets sound start here, and may not a moment later (after a render). The
+        // keep-alive element comes back first, then the player wakes its audio context and restarts a deck the system paused.
+        keepAliveRef.current?.play().catch(() => {});
+        window.dispatchEvent(new Event(WAKE_AUDIO_EVENT));
+      }],
+      ["pause", pause],
+      ["stop", pause],
       ["nexttrack", () => useStore.getState().next()],
       ["previoustrack", () => useStore.getState().previous()],
       ["seekto", (details) => {

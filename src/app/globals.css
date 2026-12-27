@@ -143,6 +143,8 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  /* A fixed screen: fingers pan the page but never pinch it bigger (double-tap zoom is off through `manipulation` on controls). */
+  touch-action: pan-x pan-y;
 }
 
 button,

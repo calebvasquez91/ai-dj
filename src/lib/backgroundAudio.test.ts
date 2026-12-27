@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIO_GAP_ABANDON_MS, MUTED_GAIN, RESUME_PATIENCE_MS, SILENT_OUTPUT_RMS, STUCK_MUTE_MS, isStuckMuted, looksMuted, mediaPositionState, rmsLevel, shouldResumeContext, silentWavDataUri, wakeVerdict, type WakeInput } from "./backgroundAudio";
+import { AUDIO_GAP_ABANDON_MS, AUTO_RESUME_WINDOW_MS, MUTED_GAIN, RESUME_PATIENCE_MS, SILENT_OUTPUT_RMS, STUCK_MUTE_MS, isStuckMuted, interruptionResumable, looksMuted, mediaPositionState, rmsLevel, shouldRestartDeck, shouldResumeContext, silentWavDataUri, wakeVerdict, type WakeInput } from "./backgroundAudio";
 
 describe("shouldResumeContext", () => {
   it("wakes a context that stopped while the app wants sound", () => {
@@ -199,5 +199,25 @@ describe("isStuckMuted", () => {
 
   it("is not stuck while the deck is audibly playing, even if its gain reads zero", () => {
     expect(isStuckMuted({ gain: 0, outputRms: 0.1, mutedSinceMs: 0, nowMs: 100000 })).toBe(false);
+  });
+});
+
+describe("interruptions", () => {
+  it("answers an interruption with an automatic resume only while it is recent", () => {
+    expect(interruptionResumable(null, 1000)).toBe(false);
+    expect(interruptionResumable(1000, 1000)).toBe(true);
+    expect(interruptionResumable(1000, 1000 + AUTO_RESUME_WINDOW_MS)).toBe(true);
+    expect(interruptionResumable(1000, 1001 + AUTO_RESUME_WINDOW_MS)).toBe(false);
+    expect(interruptionResumable(5000, 1000)).toBe(false);
+  });
+
+  it("restarts only a deck the system paused, not one a move or the end of the song left paused", () => {
+    const base = { wantPlaying: true, paused: true, ended: false, hasSource: true, busy: false };
+    expect(shouldRestartDeck(base)).toBe(true);
+    expect(shouldRestartDeck({ ...base, wantPlaying: false })).toBe(false);
+    expect(shouldRestartDeck({ ...base, paused: false })).toBe(false);
+    expect(shouldRestartDeck({ ...base, ended: true })).toBe(false);
+    expect(shouldRestartDeck({ ...base, hasSource: false })).toBe(false);
+    expect(shouldRestartDeck({ ...base, busy: true })).toBe(false);
   });
 });
