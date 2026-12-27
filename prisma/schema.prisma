@@ -286,7 +286,7 @@ model InternShift {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// The name picked from the menu (INTERN_NAMES), not the account's own name.
   name      String
-  /// The account's id while the shift is open, null once it is closed: the unique index is what allows one open shift per account.
+  /// "<account id>:<name>" while the shift is open, null once it is closed: the unique index is what allows one open shift per name on an account.
   openKey   String?   @unique
   startedAt DateTime  @default(now())
   endedAt   DateTime?

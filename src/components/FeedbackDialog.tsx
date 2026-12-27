@@ -7,7 +7,7 @@ import { InternClock } from "@/components/InternClock";
 import { FEEDBACK_MAX_COMMENT, FEEDBACK_MAX_RATING, RATING_LABELS } from "@/lib/feedback";
 import { MAX_FEEDBACK_IMAGES } from "@/lib/feedbackImages";
 import { cycleFocus } from "@/lib/focusTrap";
-import { useInternClock } from "@/lib/internClock";
+import { clockedInAs, useInternClock } from "@/lib/internClock";
 import { FINDINGS, FINDING_LABELS, SHIFT_MIN_MINUTES, reportIsDue, reportProblem, type Finding } from "@/lib/internShift";
 import { shrinkImage } from "@/lib/shrinkImage";
 
@@ -150,7 +150,7 @@ export function FeedbackDialog({
       const res = await fetch("/api/feedback", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ rating, comment, page: pathname, ...(images.length > 0 ? { images } : {}), ...(shift ? { finding } : {}) }),
+        body: JSON.stringify({ rating, comment, page: pathname, intern: clockedInAs(), ...(images.length > 0 ? { images } : {}), ...(shift ? { finding } : {}) }),
         signal: AbortSignal.timeout(images.length > 0 ? SEND_IMAGES_TIMEOUT_MS : SEND_TIMEOUT_MS),
       });
       if (!res.ok) {

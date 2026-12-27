@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { InternAccountControls } from "@/components/InternAccountControls";
+import { EndShiftButton, InternAccountControls } from "@/components/InternAccountControls";
 import { LocalTime } from "@/components/LocalTime";
 import { feedbackOwnerSession } from "@/lib/feedbackOwner";
 import { FINDING_LABELS, SHIFT_MIN_MINUTES, isFinding, timeServed } from "@/lib/internShift";
@@ -59,6 +59,7 @@ export default async function InternsPage() {
                     <span>{Math.floor(s.activeSec / 60)} min in the app</span>
                     <span className="text-muted">{found ?? "No report"}</span>
                     <span className={`ml-auto text-xs font-semibold ${complete ? "text-accent-purple" : "text-accent-pink"}`}>{complete ? "Complete" : s.openKey ? "On the clock" : "Incomplete"}</span>
+                    {s.openKey && <EndShiftButton userId={s.userId} shiftId={s.id} name={s.name} />}
                   </li>
                 );
               })}
@@ -68,12 +69,12 @@ export default async function InternsPage() {
             <h2 id="accounts-heading" className="text-sm font-semibold text-muted">
               Which accounts are interns&apos;
             </h2>
-            <p className="text-xs text-muted">A ticked account gets the clock in/out switch, and its feedback starts the fix bot. An account has one shift at a time, so give each intern their own.</p>
+            <p className="text-xs text-muted">A ticked account gets the clock in/out switch. Interns can share one: each picks their own name, on their own device, and has their own shift.</p>
             <ul className="flex flex-col divide-y divide-border/10">
               {data.users.map((u) => (
                 <li key={u.id} className="flex min-h-12 items-center justify-between gap-3 py-2 text-sm">
                   <span className="min-w-0 break-all">{u.name ? `${u.name} (${u.email})` : u.email}</span>
-                  <InternAccountControls userId={u.id} label={u.name || u.email} intern={u.internAccount !== null} onShift={data.shifts.some((s) => s.openKey === u.id)} />
+                  <InternAccountControls userId={u.id} label={u.name || u.email} intern={u.internAccount !== null} />
                 </li>
               ))}
             </ul>

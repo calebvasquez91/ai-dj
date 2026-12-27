@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import { MAX_SHOWN_AHEAD_SEC, NO_CLOCK, ScreenTime, type ClockState, type InternName } from "@/lib/internShift";
+import { MAX_SHOWN_AHEAD_SEC, NO_CLOCK, ScreenTime, isInternName, type ClockState, type InternName } from "@/lib/internShift";
 
 interface InternClockStore extends ClockState {
   /** When `shift.activeSec` was last heard from the server (this device's clock). */
@@ -15,25 +15,53 @@ interface InternClockStore extends ClockState {
   clockOut: () => Promise<void>;
 }
 
-async function ask(method: string, body?: unknown): Promise<ClockState> {
-  const res = await fetch("/api/intern/clock", {
+const NAME_KEY = "qdj-intern-name";
+/** Used where the browser won't store anything. */
+let nameHere: InternName | null = null;
+
+/** The name this device is clocked in under, or null. Interns can share an account, so each device has to remember who is using it. */
+export function clockedInAs(): InternName | null {
+  try {
+    const name = localStorage.getItem(NAME_KEY);
+    return isInternName(name) ? name : nameHere;
+  } catch {
+    return nameHere;
+  }
+}
+
+function remember(name: InternName | null): void {
+  nameHere = name;
+  try {
+    if (name) localStorage.setItem(NAME_KEY, name);
+    else localStorage.removeItem(NAME_KEY);
+  } catch {
+    // kept for as long as this page is open
+  }
+}
+
+async function ask(method: string, name: InternName | null, body?: object): Promise<ClockState> {
+  const inBody = method === "POST" || method === "PATCH";
+  const res = await fetch(`/api/intern/clock${!inBody && name ? `?name=${name}` : ""}`, {
     method,
     cache: "no-store",
     keepalive: method === "PATCH", // so the one sent as the app is hidden or closed still arrives
-    ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+    ...(inBody ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ name, ...body }) } : {}),
   });
   const data = (await res.json().catch(() => null)) as (ClockState & { error?: string }) | null;
   if (!res.ok || !data) throw new Error(data?.error || "Couldn't reach the clock. Please try again.");
   return { isIntern: data.isIntern, shift: data.shift };
 }
 
-/** This account's intern clock, as the server last described it. The server keeps the time; this only reports it and shows it. */
+/** The intern clock of whoever is clocked in on this device, as the server last described it. The server keeps the time; this only reports it and shows it. */
 export const useInternClock = create<InternClockStore>((set, get) => {
   const screen = new ScreenTime();
   /** This page, to the server: its totals are its own, apart from another tab's or device's. Not a secret. */
   const source = Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 10).padEnd(8, "0")).join("");
-  const take = async (method: string, body?: unknown) => {
-    const state = await ask(method, body);
+  const take = async (method: string, { name = clockedInAs(), body }: { name?: InternName | null; body?: object } = {}) => {
+    const before = clockedInAs();
+    const state = await ask(method, name, body);
+    if (clockedInAs() !== before) return; // someone clocked in or out here while this was on its way: it is about how things were
+    if ((state.shift ? name : null) !== before) remember(state.shift ? name : null);
     // A new shift starts from nothing: time from before it isn't its own.
     if (state.shift?.id !== get().shift?.id) screen.reset(Date.now(), document.visibilityState === "visible");
     set({ ...state, syncedAt: Date.now() });
@@ -45,7 +73,7 @@ export const useInternClock = create<InternClockStore>((set, get) => {
     beat: async () => {
       // A total, not what is new: one that never arrives is made up for by the next, and one whose answer is lost isn't counted again.
       const total = screen.update(Date.now(), document.visibilityState === "visible");
-      await take("PATCH", { source, total }).catch(() => {});
+      await take("PATCH", { body: { source, total } }).catch(() => {});
     },
     clockIn: (name) => take("POST", { name }),
     clockOut: () => take("DELETE"),

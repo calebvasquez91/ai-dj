@@ -15,7 +15,11 @@ export async function isInternAccount(userId: string): Promise<boolean> {
   }
 }
 
-export const openShift = (userId: string) => prisma.internShift.findUnique({ where: { openKey: userId } });
+/** Several interns can share one account, so an open shift belongs to an account and a name: its openKey. */
+const openKey = (userId: string, name: InternName) => `${userId}:${name}`;
+
+/** The open shift under `name` on this account. No name (this device hasn't clocked in): none. */
+export const openShift = async (userId: string, name: InternName | null) => (name ? prisma.internShift.findUnique({ where: { openKey: openKey(userId, name) } }) : null);
 
 /** Closes the shift if it is still open. Safe to call twice. */
 export async function closeShift(id: string, now = new Date()): Promise<void> {
@@ -23,12 +27,12 @@ export async function closeShift(id: string, now = new Date()): Promise<void> {
 }
 
 /**
- * Where the account's clock stands. With `beat` (null: one that made no sense) its time is credited first. A
+ * Where the clock of the intern called `name` stands (null: nobody is clocked in on the asking device). With `beat` (null: one that made no sense) its time is credited first. A
  * shift with its 30 minutes served and its report in is closed here.
  */
-export async function loadClock(userId: string, { beat, now = new Date() }: { beat?: Beat | null; now?: Date } = {}): Promise<ClockState> {
+export async function loadClock(userId: string, name: InternName | null, { beat, now = new Date() }: { beat?: Beat | null; now?: Date } = {}): Promise<ClockState> {
   if (!(await isInternAccount(userId))) return NO_CLOCK;
-  let shift = await openShift(userId);
+  let shift = await openShift(userId, name);
   // Written only if no other beat got in first (a second tab, or two close together): then it is worked out again from what that one left.
   for (let tries = 0; shift && beat !== undefined && tries < 3; tries++) {
     const { credit, totals } = beatCredit(shift, now, beat);
@@ -41,7 +45,7 @@ export async function loadClock(userId: string, { beat, now = new Date() }: { be
       shift = { ...shift, activeSec: shift.activeSec + credit };
       break;
     }
-    shift = await openShift(userId);
+    shift = await openShift(userId, name);
   }
   if (!shift) return { isIntern: true, shift: null };
   const { activeSec } = shift;
@@ -53,10 +57,10 @@ export async function loadClock(userId: string, { beat, now = new Date() }: { be
   return { isIntern: true, shift: { id: shift.id, name: shift.name, startedAt: shift.startedAt.toISOString(), activeSec, reported } };
 }
 
-/** Clocks in under `name`. With a shift already open (another tab or device) that one stands. */
+/** Clocks in under `name`. With a shift already open under that name (another tab or device) that one stands. */
 export async function clockIn(userId: string, name: InternName): Promise<void> {
   try {
-    await prisma.internShift.create({ data: { userId, name, openKey: userId } });
+    await prisma.internShift.create({ data: { userId, name, openKey: openKey(userId, name) } });
   } catch (err) {
     if (!isUniqueClash(err)) throw err;
   }
