@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { canManagePlaylist } from "@/lib/playlistAccess";
 import { recordAdminPlaylistAction } from "@/lib/adminAudit";
 import { loadPlaylist, toPlaylistApiResponse } from "@/lib/playlistApi";
+import { loadCoverMap } from "@/lib/enrich/coverMap";
 import { loadUserTrackData } from "@/lib/trackUserData";
 import { apiHandler, notFound, unauthorized } from "@/lib/apiRoute";
 import { cleanText, MAX_NAME_LENGTH } from "@/lib/apiValidation";
@@ -27,7 +28,7 @@ async function handlePATCH(request: Request, { params }: { params: Promise<{ id:
   await recordAdminPlaylistAction({ actorId: session.user.id, action: "playlist.rename", playlist: existing, detail: `${existing.name} -> ${name}` });
   await recordAuditEvent({ eventType: "playlist_renamed", actorId: session.user.id, deviceId: requestDeviceId(request), targetId: id, targetLabel: `${existing.name} -> ${name}` });
   const playlist = await loadPlaylist(id);
-  return NextResponse.json(toPlaylistApiResponse(playlist!, await loadUserTrackData(session.user.id)));
+  return NextResponse.json(toPlaylistApiResponse(playlist!, await loadUserTrackData(session.user.id), await loadCoverMap()));
 }
 
 async function handleDELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {

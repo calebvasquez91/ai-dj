@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { PLAYLIST_TRACK_OMIT, toTrackSummary, type UserTrackData } from "@/lib/trackApi";
 import { loadUserTrackData } from "@/lib/trackUserData";
+import { loadCoverMap, type CoverMap } from "@/lib/enrich/coverMap";
 import { SPOOKY_TRACK_TAGS } from "@/lib/spookyTags";
 import type { Playlist } from "@/types/music";
 import type { Track as PrismaTrack } from "@/generated/prisma/client";
@@ -51,12 +52,12 @@ export async function loadUserPlaylists(userId: string) {
 }
 
 /** `userData`: the signed-in person's own marks and hot cues (TrackUserData) by song id: they are the only per-person part of a song. */
-export function toPlaylistApiResponse(playlist: NonNullable<PlaylistWithTracks>, userData?: Map<string, UserTrackData>): Playlist {
+export function toPlaylistApiResponse(playlist: NonNullable<PlaylistWithTracks>, userData?: Map<string, UserTrackData>, covers?: CoverMap): Playlist {
   return {
     id: playlist.id,
     name: playlist.name,
     createdAt: playlist.createdAt.getTime(),
-    tracks: playlist.tracks.map((pt) => toTrackSummary(pt.track, userData?.get(pt.track.id))),
+    tracks: playlist.tracks.map((pt) => toTrackSummary(pt.track, userData?.get(pt.track.id), covers)),
     theme: playlist.theme ?? undefined,
   };
 }
@@ -65,18 +66,19 @@ export function toPlaylistApiResponse(playlist: NonNullable<PlaylistWithTracks>,
 export async function loadUserPlaylistsWithSpookyUnion(userId: string): Promise<Playlist[]> {
   await ensureSpookyPlaylist(userId);
   // Tags belong to the shared song, so Spooky Music takes in every spooky-tagged song in the library, whoever added it.
-  const [playlists, taggedTracks, userData] = await Promise.all([
+  const [playlists, taggedTracks, userData, covers] = await Promise.all([
     loadUserPlaylists(userId),
     prisma.track.findMany({ where: { source: "local", tagsJson: { not: null } }, omit: PLAYLIST_TRACK_OMIT }),
     loadUserTrackData(userId),
+    loadCoverMap(),
   ]);
   const spookyAutoTracks = taggedTracks.filter(hasSpookyTag);
 
   return playlists.map((playlist) => {
-    const base = toPlaylistApiResponse(playlist, userData);
+    const base = toPlaylistApiResponse(playlist, userData, covers);
     if (playlist.theme !== "spooky") return base;
     const explicitIds = new Set(base.tracks.map((t) => t.id));
-    const autoTracks = spookyAutoTracks.filter((t) => !explicitIds.has(t.id)).map((t) => toTrackSummary(t, userData.get(t.id)));
+    const autoTracks = spookyAutoTracks.filter((t) => !explicitIds.has(t.id)).map((t) => toTrackSummary(t, userData.get(t.id), covers));
     return { ...base, tracks: [...base.tracks, ...autoTracks], autoIncludedTrackIds: autoTracks.map((t) => t.id) };
   });
 }

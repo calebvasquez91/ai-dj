@@ -3,6 +3,7 @@ import {
   confirmDeleteFromLibrary,
   confirmDeletePlaylist,
   confirmRemovePlaylistImage,
+  confirmRemoveSongCover,
   confirmRemoveSongFromPlaylist,
   confirmRenamePlaylist,
 } from "./confirmCopy";
@@ -46,5 +47,16 @@ describe("confirmation wording", () => {
 
   it("never shows an empty name", () => {
     expect(confirmDeletePlaylist("  ").message).toContain("Untitled");
+  });
+});
+
+describe("confirmRemoveSongCover", () => {
+  it("names the song, says it is for everyone and that it is not refilled, and is destructive", () => {
+    const c = confirmRemoveSongCover("Blinding Lights");
+    expect(c.message).toContain("Blinding Lights");
+    expect(c.message).toMatch(/every account/);
+    expect(c.message).toMatch(/not be filled in again/);
+    expect(c.destructive).toBe(true);
+    expect(c.confirmLabel).toBe("Remove cover");
   });
 });

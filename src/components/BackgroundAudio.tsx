@@ -1,5 +1,6 @@
 "use client";
 
+import { lockScreenArtwork } from "@/lib/coverArt";
 import { useEffect, useMemo, useRef } from "react";
 import { useStore } from "@/lib/store";
 import { mediaPositionState, silentWavDataUri } from "@/lib/backgroundAudio";
@@ -78,7 +79,7 @@ export function BackgroundAudio() {
     // A cosmetic feature must never take the player down: an artwork URL the browser rejects makes the constructor
     // throw (and a throw inside an effect unmounts the layout), so fall back to the app icon, then to no artwork.
     try {
-      navigator.mediaSession.metadata = describe(currentTrack.thumbnailUrl ? [{ src: currentTrack.thumbnailUrl }] : appIcon);
+      navigator.mediaSession.metadata = describe(lockScreenArtwork(currentTrack) ?? appIcon);
     } catch {
       try {
         navigator.mediaSession.metadata = describe(appIcon);

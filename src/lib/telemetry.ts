@@ -63,6 +63,10 @@ export const AUDIT_EVENT_TYPES = [
   "playlist_deleted",
   "image_added",
   "image_removed",
+  "cover_changed",
+  "cover_removed",
+  "metadata_enriched",
+  "metadata_reverted",
 ] as const;
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number];
 
@@ -74,6 +78,10 @@ const AUDIT_LABELS: Record<AuditEventType, string> = {
   playlist_deleted: "Playlist deleted",
   image_added: "Image added",
   image_removed: "Image removed",
+  cover_changed: "Cover changed",
+  cover_removed: "Cover removed",
+  metadata_enriched: "Metadata enriched",
+  metadata_reverted: "Metadata run reverted",
 };
 
 export function isAuditEventType(value: unknown): value is AuditEventType {

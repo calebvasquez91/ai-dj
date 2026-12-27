@@ -110,6 +110,8 @@ model Track {
   genreInfo      TrackGenre?
   genreJobs      GenreJob[]
   genreLogs      GenreLog[]
+  cover          TrackCover?
+  meta           TrackMeta?
 
   @@index([userId])
   // Prevents re-importing the same YouTube video twice for the same user
@@ -544,4 +546,120 @@ model SongListEntry {
   durationSec Int?
 
   @@index([playlist])
+}
+
+// ---- Cover art and the metadata enrichment job (prisma/enrichment.sql). All new tables beside Track (none adds a column to it), so the app keeps
+// ---- working, and every call here is best effort, until the SQL has been run.
+
+/// A song's cover art (src/lib/enrich/coverStore.ts): the two resized copies and where the picture came from. source "none" = a person removed it on purpose.
+model TrackCover {
+  trackId     String   @id
+  track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  /// Hash of the 600 px image: every song with the same picture shares one stored copy.
+  hash        String   @default("")
+  /// "embedded" | "coverartarchive" | "manual" | "none" - enforced in app code.
+  source      String
+  url600      String   @default("")
+  url120      String   @default("")
+  releaseMbid String?
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@index([hash])
+}
+
+/// Album facts, the artist credit, the years and the MusicBrainz ids of a song, and where each came from (src/lib/enrich/).
+model TrackMeta {
+  trackId          String   @id
+  track            Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  album            String?
+  albumArtist      String?
+  trackNumber      Int?
+  /// The full credit, e.g. "A feat. B". Track.artist is never rewritten by the job.
+  artistCredit     String?
+  /// The earliest legitimate release year of the recording. Decade grouping uses this.
+  originalYear     Int?
+  /// JSON.stringify'd { year, kind: "remaster" | "remix" | "re-release" | "compilation" }[]
+  yearsJson        String   @default("[]")
+  /// "auto" | "needs-review" | "confirmed"
+  yearStatus       String   @default("auto")
+  recordingMbid    String?
+  releaseMbid      String?
+  releaseGroupMbid String?
+  /// JSON.stringify'd { [field]: source }. "manual" locks the field against the job.
+  fieldSourcesJson String   @default("{}")
+  updatedAt        DateTime @default(now()) @updatedAt
+}
+
+/// One enrichment run (src/lib/enrich/).
+model EnrichRun {
+  id         String       @id @default(cuid())
+  createdBy  String
+  /// "manual" | "auto" (auto-enrich of new uploads)
+  kind       String       @default("manual")
+  scopeJson  String       @default("{}")
+  dryRun     Boolean      @default(true)
+  /// "running" | "ready" | "applied" | "cancelled"
+  status     String       @default("running")
+  createdAt  DateTime     @default(now())
+  finishedAt DateTime?
+  appliedAt  DateTime?
+  appliedBy  String?
+  revertedAt DateTime?
+  revertedBy String?
+  keepUntil  DateTime?
+  items      EnrichItem[]
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+/// One song in a run, with its per-field proposals.
+model EnrichItem {
+  id              String    @id @default(cuid())
+  runId           String
+  run             EnrichRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  trackId         String
+  /// "queued" | "running" | "done" | "unmatched" | "error"
+  status          String    @default("queued")
+  attempts        Int       @default(0)
+  runAfter        DateTime  @default(now())
+  lastError       String?
+  proposalJson    String    @default("[]")
+  sourcesJson     String    @default("[]")
+  matchConfidence Float?
+  titleLabel      String    @default("")
+  /// The lowest confidence group among the proposals: "high" | "medium" | "low" | "none"
+  groupName       String    @default("none")
+  previewDataUrl  String?
+  startedAt       DateTime?
+  finishedAt      DateTime?
+
+  @@index([runId, status])
+  @@index([runId, groupName])
+  @@index([status, runAfter])
+  @@index([trackId])
+}
+
+/// The audit log of applied changes and their undo information (kept 30 days after the run is applied).
+model EnrichChange {
+  id         String    @id @default(cuid())
+  runId      String
+  trackId    String
+  field      String
+  oldJson    String    @default("null")
+  newJson    String    @default("null")
+  actorId    String
+  createdAt  DateTime  @default(now())
+  revertedAt DateTime?
+
+  @@index([runId])
+  @@index([trackId])
+  @@index([createdAt])
+}
+
+/// Small admin settings of the job, e.g. autoEnrichNewUploads.
+model EnrichSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @default(now()) @updatedAt
 }

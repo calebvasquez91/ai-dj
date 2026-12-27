@@ -33,10 +33,12 @@ function paletteFromImage(url: string): Promise<WaveformColors | null> {
  * remembered per song); and the playing playlist's holiday theme over both. Spooky Music's waveform is decided by the deck itself (its own
  * classes), never here.
  */
-export function useWaveformColors(track: { id: string; thumbnailUrl?: string | null } | null): WaveformColors {
+export function useWaveformColors(track: { id: string; thumbnailUrl?: string | null; coverUrl?: string | null } | null): WaveformColors {
   const playlist = useStore((s) => s.playlists.find((p) => p.id === s.activePlaylistId) ?? null);
   const trackId = track?.id ?? null;
   const coverUrl = track?.thumbnailUrl ?? null;
+  // A remembered palette belongs to that picture: a replaced or removed cover is never shown with the old colours.
+  const paletteKey = trackId && coverUrl ? `${trackId}|${coverUrl}` : null;
   const [coverPalette, setCoverPalette] = useState<WaveformColors | null>(null);
 
   useEffect(() => {
@@ -50,20 +52,20 @@ export function useWaveformColors(track: { id: string; thumbnailUrl?: string | n
     } catch {
       storage = null;
     }
-    const remembered = loadPalette(storage, trackId);
+    const remembered = loadPalette(storage, paletteKey ?? trackId);
     if (remembered !== undefined) {
       setCoverPalette(remembered);
       return;
     }
     let cancelled = false;
     void paletteFromImage(coverUrl).then((palette) => {
-      savePalette(storage, trackId, palette);
+      savePalette(storage, paletteKey ?? trackId, palette);
       if (!cancelled) setCoverPalette(palette);
     });
     return () => {
       cancelled = true;
     };
-  }, [trackId, coverUrl]);
+  }, [trackId, coverUrl, paletteKey]);
 
   return waveformColors({ playlist, coverPalette });
 }

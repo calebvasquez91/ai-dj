@@ -1,3 +1,6 @@
 {
-  "crons": [{ "path": "/api/genre/run", "schedule": "* * * * *" }]
+  "crons": [
+    { "path": "/api/genre/run", "schedule": "* * * * *" },
+    { "path": "/api/admin/enrich/run", "schedule": "* * * * *" }
+  ]
 }

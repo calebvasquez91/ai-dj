@@ -9,7 +9,7 @@
 //    hard-cap request bodies at 4.5MB, well under typical audio file sizes.
 //    The resulting public URL is stored as-is and used directly as
 //    sourceUrl — Blob's CDN already supports Range requests.
-import { mkdir, writeFile, unlink, stat } from "node:fs/promises";
+import { mkdir, writeFile, unlink, stat, readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import { del, put } from "@vercel/blob";
@@ -90,4 +90,17 @@ export async function uploadBlobFile(pathname: string, data: Buffer, contentType
   // harmlessly rewriting identical bytes at the same deterministic path.
   const blob = await put(pathname, data, { access: "public", contentType, allowOverwrite: true });
   return blob.url;
+}
+
+/** Saves bytes under a key (which may hold a folder, such as covers/<hash>-600.jpg) in the local backend. Overwrites, so the same picture saved twice is harmless. */
+export async function saveLocalBuffer(storageKey: string, data: Buffer): Promise<string> {
+  const target = resolveLocalPath(storageKey);
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, data);
+  return storageKey;
+}
+
+/** Reads a whole local-backend file into memory (for small files such as a cover picture). */
+export async function readLocalBuffer(storageKey: string): Promise<Buffer> {
+  return readFile(resolveLocalPath(storageKey));
 }

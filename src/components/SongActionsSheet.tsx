@@ -6,7 +6,7 @@ import { useStore } from "@/lib/store";
 import { useGenreClient } from "@/lib/genreClient";
 import { SEED_RADIO_ENABLED } from "@/lib/featureFlags";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
-import { confirmRemoveSongFromPlaylist } from "@/lib/confirmCopy";
+import { confirmRemoveSongCover, confirmRemoveSongFromPlaylist } from "@/lib/confirmCopy";
 import { ConfirmSheet, CoverArt, Sheet, Text } from "@/ui";
 import type { Track } from "@/types/music";
 
@@ -42,7 +42,14 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   const addTrackToPlaylist = useStore((s) => s.addTrackToPlaylist);
   const removeTrackFromPlaylist = useStore((s) => s.removeTrackFromPlaylist);
   const reclassify = useGenreClient((s) => s.reclassify);
+  const setTrackCover = useStore((s) => s.setTrackCover);
+  // The library's copy of the song says whether this account added it (playlist copies do not): the admin and the account that added a song may change its cover.
+  const addedByMe = useStore((s) => (track ? s.localLibrary.find((t) => t.id === track.id)?.addedByMe === true : false));
   const isAdmin = useIsAdmin();
+  const canEditCover = isAdmin || addedByMe;
+  const fileInput = useRef<HTMLInputElement | null>(null);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [removingCover, setRemovingCover] = useState(false);
   // What was just done ("Added to queue"), shown for a moment before the sheet closes so the tap is seen to have worked.
   const [done, setDone] = useState<string | null>(null);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -61,9 +68,11 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   // `close` and the sheet's own onClose are kept the same function across renders: the design-system Sheet re-runs its open effect (and takes focus back to its panel) whenever its onClose changes.
   const onCloseRef = useRef(onClose);
   const removingRef = useRef(removingFrom);
+  const removingCoverRef = useRef(removingCover);
   useEffect(() => {
     onCloseRef.current = onClose;
     removingRef.current = removingFrom;
+    removingCoverRef.current = removingCover;
   });
   const close = useCallback(() => {
     if (doneTimer.current) clearTimeout(doneTimer.current);
@@ -73,9 +82,47 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
   }, []);
   // While the "remove from playlist?" confirmation is up, an Escape is the confirmation's own: it must not also close this sheet (both listen on the document).
   const closeSheet = useCallback(() => {
-    if (removingRef.current) return;
+    if (removingRef.current || removingCoverRef.current) return;
     close();
   }, [close]);
+
+  /** Sends the chosen picture; the server checks and resizes it and answers with the new cover's addresses. */
+  const uploadCover = async (trackId: string, file: File) => {
+    setCoverBusy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(`/api/tracks/${trackId}/cover`, { method: "PUT", body });
+      const data = (await res.json().catch(() => null)) as { error?: string; coverUrl?: string; thumbnailUrl?: string; coverSource?: "manual" } | null;
+      if (!res.ok || !data?.coverUrl || !data.thumbnailUrl) {
+        finish(data?.error ?? "Couldn't change the cover");
+        return;
+      }
+      setTrackCover(trackId, { thumbnailUrl: data.thumbnailUrl, coverUrl: data.coverUrl, coverSource: "manual" });
+      finish("Cover changed");
+    } catch {
+      finish("Couldn't change the cover");
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const removeCover = async (trackId: string) => {
+    setCoverBusy(true);
+    try {
+      const res = await fetch(`/api/tracks/${trackId}/cover`, { method: "DELETE" });
+      if (!res.ok) {
+        finish("Couldn't remove the cover");
+        return;
+      }
+      setTrackCover(trackId, null);
+      finish("Cover removed");
+    } catch {
+      finish("Couldn't remove the cover");
+    } finally {
+      setCoverBusy(false);
+    }
+  };
 
   /** Shows what was done, then closes the sheet. */
   const finish = (message: string) => {
@@ -182,6 +229,12 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
                   }}
                 />
               )}
+              {canEditCover && (
+                <>
+                  <Action label="Change cover" detail={coverBusy ? "working…" : "JPEG, PNG or GIF"} disabled={coverBusy} onClick={() => fileInput.current?.click()} />
+                  {track.coverUrl && <Action label="Remove cover" detail="back to the generated cover" disabled={coverBusy} onClick={() => setRemovingCover(true)} />}
+                </>
+              )}
               <Action
                 label="Re-classify genre"
                 onClick={() => {
@@ -191,6 +244,26 @@ export function SongActionsSheet({ track, onClose }: { track: Track | null; onCl
               />
             </div>
           )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/jpeg,image/png,image/gif"
+            className="hidden"
+            data-testid="cover-file"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void uploadCover(track.id, file);
+            }}
+          />
+          <ConfirmSheet
+            copy={removingCover ? confirmRemoveSongCover(track.title) : null}
+            onCancel={() => setRemovingCover(false)}
+            onConfirm={() => {
+              setRemovingCover(false);
+              void removeCover(track.id);
+            }}
+          />
           <ConfirmSheet
             copy={removingFrom ? confirmRemoveSongFromPlaylist(track.title, removingFrom.name) : null}
             onCancel={() => setRemovingFrom(null)}

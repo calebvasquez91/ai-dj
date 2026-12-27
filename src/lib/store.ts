@@ -439,6 +439,8 @@ interface PlayerState {
   setTrackPlayPreference: (trackId: string, preference: Track["playPreference"]) => void;
   /** Manual tags (e.g. "halloween", "spooky") — drives the Spooky Music system playlist's auto-membership. */
   setTrackTags: (trackId: string, tags: string[]) => void;
+  /** Puts a song's new cover (or, with null, none: the generated cover shows) everywhere the song lives. The server has already saved it. */
+  setTrackCover: (trackId: string, cover: { thumbnailUrl: string; coverUrl: string; coverSource: "embedded" | "coverartarchive" | "manual" } | null) => void;
   setHotCueOverride: (trackId: string, cueNumber: number, atSec: number) => void;
 
   toggleMixerPanel: () => void;
@@ -1178,6 +1180,16 @@ export const useStore = create<PlayerState>()(
           get().reportSyncError(`Couldn't save the tags: ${r.error}`);
         });
       },
+      setTrackCover: (trackId, cover) =>
+        set((s) =>
+          patchTrackEverywhere(s, trackId, (t) => {
+            const { thumbnailUrl: _thumb, coverUrl: _cover, coverSource: _source, ...rest } = t;
+            void _thumb;
+            void _cover;
+            void _source;
+            return (cover ? { ...rest, ...cover } : rest) as typeof t;
+          })
+        ),
       // Same shape as setTrackPlayPreference: patch every place the track
       // object lives, then persist the whole (merged) override map — not
       // just the one changed cue — since the PATCH route replaces

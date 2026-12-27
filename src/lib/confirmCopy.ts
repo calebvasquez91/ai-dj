@@ -47,6 +47,15 @@ export function confirmRemovePlaylistImage(playlist: string): ConfirmCopy {
   };
 }
 
+export function confirmRemoveSongCover(song: string): ConfirmCopy {
+  return {
+    title: "Remove this cover?",
+    message: `The cover on ${quote(song)} will be removed for every account, and the song goes back to its generated cover. It will not be filled in again automatically.`,
+    confirmLabel: "Remove cover",
+    destructive: true,
+  };
+}
+
 /** Admin only, and the strongest wording: it takes the song out of the app for every account. */
 export function confirmDeleteFromLibrary(song: string): ConfirmCopy {
   return {
