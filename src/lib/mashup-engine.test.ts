@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isMashupEligible, planMashup, MASHUP_MAX_TEMPO_DELTA, MASHUP_MIN_BARS, MASHUP_MAX_BARS } from "./mashup-engine";
+import { isMashupEligible, mashupDue, mashupReturnStartRatio, planMashup, MASHUP_MAX_TEMPO_DELTA, MASHUP_MIN_BARS, MASHUP_MAX_BARS, MASHUP_RETURN_BARS } from "./mashup-engine";
+import { MAX_ACTIVE_PLAY_SEC } from "./mix-engine";
 import type { TrackAnalysis } from "./audio-analysis";
 import type { Track } from "@/types/music";
 
@@ -130,5 +131,31 @@ describe("planMashup", () => {
     const current = { track: makeTrack("a"), analysis: makeAnalysis({ bpm: 128, camelotKey: "8A" }) };
     const next = { track: makeTrack("b"), analysis: makeAnalysis({ bpm: 128, camelotKey: "8A", energyOnsetSec: 8 }) };
     expect(planMashup(current, next, false)!.entryOffsetSec).toBe(8);
+  });
+});
+
+describe("mashupDue", () => {
+  it("starts when the mashup fits in what is left of a short song", () => {
+    expect(mashupDue(100, 140, 24)).toBe(false);
+    expect(mashupDue(116, 140, 24)).toBe(true);
+  });
+
+  it("starts before the active-play cap on a song that runs a little past it", () => {
+    expect(mashupDue(MAX_ACTIVE_PLAY_SEC - 25, 190, 24)).toBe(false);
+    expect(mashupDue(MAX_ACTIVE_PLAY_SEC - 24, 190, 24)).toBe(true);
+  });
+
+  it("leaves a much longer song to the cap, as before, unless its own end is near", () => {
+    expect(mashupDue(MAX_ACTIVE_PLAY_SEC - 24, MAX_ACTIVE_PLAY_SEC + 49, 24)).toBe(false);
+    expect(mashupDue(277, 300, 24)).toBe(true);
+  });
+});
+
+describe("mashupReturnStartRatio", () => {
+  it("gives the return at least MASHUP_RETURN_BARS bars, never more than half the mashup", () => {
+    expect(mashupReturnStartRatio(MASHUP_MIN_BARS)).toBeCloseTo(0.5);
+    expect(mashupReturnStartRatio(10)).toBeCloseTo(0.6);
+    expect(mashupReturnStartRatio(MASHUP_MAX_BARS)).toBeCloseTo(0.7);
+    for (let bars = MASHUP_MIN_BARS; bars <= MASHUP_MAX_BARS; bars++) expect((1 - mashupReturnStartRatio(bars)) * bars).toBeGreaterThanOrEqual(MASHUP_RETURN_BARS - 1e-9);
   });
 });

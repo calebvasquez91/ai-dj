@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fallbackAnalysis, type TrackAnalysis } from "./audio-analysis-core";
-import { adjustPlanArgsForGenrePlan, barsToSec, genrePlanSkipsSongSync, isBeatSyncedBlend, planMatchesPair, type PairGenrePlan } from "./genrePlanApply";
-import { planArgsFromState, planTransition, type PlanningState } from "./mix-engine";
+import { adjustPlanArgsForGenrePlan, barsToSec, genrePlanSkipsSongSync, isBeatSyncedBlend, MIN_SHORT_WINDOW_SEC, planMatchesPair, type PairGenrePlan } from "./genrePlanApply";
+import { MAX_OVERLAP_SEC, MIN_OVERLAP_SEC, planArgsFromState, planTransition, type PlanningState } from "./mix-engine";
 import { buildSyncReport } from "./syncEngine";
 import type { GenreTransitionPlan } from "./transitionPlanner";
 import type { TransitionStyle } from "./genreTransitions";
@@ -63,16 +63,19 @@ describe("handing a genre plan to the existing transition engine", () => {
     }
   });
 
-  it("marks the length it chose as the planner's own, so the two-bar overlap cap still applies to it, but not the person's", () => {
+  it("marks the length it chose as the planner's own, so the one-bar overlap cap still applies to it, but not the person's", () => {
     const adjusted = adjustPlanArgsForGenrePlan(args, genrePlan("fade", { bars: 8 }));
     expect(adjusted.overrideIsPlanned).toBe(true);
-    expect(planTransition(adjusted).windowSec).toBeLessThanOrEqual(6);
+    expect(planTransition(adjusted).windowSec).toBeLessThanOrEqual(MAX_OVERLAP_SEC);
     const set = planArgsFromState({ ...state, crossfadeOverrideSec: 10 }, {}, current, next);
     expect(adjustPlanArgsForGenrePlan(set, genrePlan("fade", { bars: 8 })).overrideIsPlanned).toBe(false);
   });
 
-  it("never shortens a window below two seconds, and keeps a crossfade length the person already set", () => {
-    expect(adjustPlanArgsForGenrePlan(args, genrePlan("quick-cut", { bars: 0 })).overrideSec).toBeGreaterThanOrEqual(2);
+  it("never shortens a window below the engine's shortest overlap, and keeps a crossfade length the person already set", () => {
+    expect(MIN_SHORT_WINDOW_SEC).toBe(MIN_OVERLAP_SEC);
+    const shortest = adjustPlanArgsForGenrePlan(args, genrePlan("quick-cut", { bars: 0 }));
+    expect(shortest.overrideSec).toBeGreaterThanOrEqual(MIN_OVERLAP_SEC);
+    expect(planTransition(shortest).windowSec).toBeGreaterThanOrEqual(MIN_OVERLAP_SEC);
     const set = planArgsFromState({ ...state, crossfadeOverrideSec: 10 }, {}, current, next);
     expect(adjustPlanArgsForGenrePlan(set, genrePlan("quick-cut")).overrideSec).toBe(10);
   });
