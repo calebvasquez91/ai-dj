@@ -150,7 +150,7 @@ export function FeedbackDialog({
       const res = await fetch("/api/feedback", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ rating, comment, page: pathname, intern: clockedInAs(), ...(images.length > 0 ? { images } : {}), ...(shift ? { finding } : {}) }),
+        body: JSON.stringify({ rating, comment, page: pathname, intern: shift?.name ?? clockedInAs(), ...(images.length > 0 ? { images } : {}), ...(shift ? { finding } : {}) }),
         signal: AbortSignal.timeout(images.length > 0 ? SEND_IMAGES_TIMEOUT_MS : SEND_TIMEOUT_MS),
       });
       if (!res.ok) {

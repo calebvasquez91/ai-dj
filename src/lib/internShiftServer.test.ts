@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   internAccount: { findUnique: vi.fn() },
-  internShift: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+  internShift: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -16,6 +16,7 @@ const beat = (total: number) => ({ source: "phone", total });
 beforeEach(() => {
   db.internAccount.findUnique.mockReset().mockResolvedValue({ userId: "u1" });
   db.internShift.findUnique.mockReset().mockResolvedValue(shift(100));
+  db.internShift.findMany.mockReset().mockResolvedValue([]);
   db.internShift.updateMany.mockReset().mockResolvedValue({ count: 1 });
   db.internShift.create.mockReset().mockResolvedValue({});
 });
@@ -25,9 +26,9 @@ const closed = () => db.internShift.updateMany.mock.calls.some(([q]) => q.data.o
 describe("loadClock", () => {
   it("is off for an account that isn't an intern's, and before the tables exist", async () => {
     db.internAccount.findUnique.mockResolvedValue(null);
-    expect(await loadClock("u1", "Mika")).toEqual({ isIntern: false, shift: null });
+    expect(await loadClock("u1", "Mika")).toEqual({ isIntern: false, shift: null, onClock: [] });
     db.internAccount.findUnique.mockRejectedValue(Object.assign(new Error(), { code: "P2021" }));
-    expect(await loadClock("u1", "Mika")).toEqual({ isIntern: false, shift: null });
+    expect(await loadClock("u1", "Mika")).toEqual({ isIntern: false, shift: null, onClock: [] });
   });
 
   it("credits a heartbeat, and only looking adds nothing", async () => {
@@ -60,7 +61,8 @@ describe("interns sharing an account", () => {
     await loadClock("u1", "Jordan");
     expect(db.internShift.findUnique).toHaveBeenLastCalledWith({ where: { openKey: "u1:Jordan" } });
     db.internShift.findUnique.mockClear();
-    expect(await loadClock("u1", null)).toEqual({ isIntern: true, shift: null });
+    db.internShift.findMany.mockResolvedValue([{ name: "Mika" }]);
+    expect(await loadClock("u1", null)).toEqual({ isIntern: true, shift: null, onClock: ["Mika"] });
     expect(db.internShift.findUnique).not.toHaveBeenCalled();
     await clockIn("u1", "Xavier");
     expect(db.internShift.create).toHaveBeenCalledWith({ data: { userId: "u1", name: "Xavier", openKey: "u1:Xavier" } });
@@ -68,8 +70,9 @@ describe("interns sharing an account", () => {
 });
 
 describe("clockIn", () => {
-  it("leaves a shift that is already open alone", async () => {
+  it("says whether it started a shift, and leaves one that is already open alone", async () => {
+    expect(await clockIn("u1", "Mika")).toBe(true);
     db.internShift.create.mockRejectedValue(Object.assign(new Error(), { code: "P2002" }));
-    await expect(clockIn("u1", "Mika")).resolves.toBeUndefined();
+    await expect(clockIn("u1", "Mika")).resolves.toBe(false);
   });
 });

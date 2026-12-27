@@ -10,13 +10,17 @@ interface InternClockStore extends ClockState {
   load: () => Promise<void>;
   /** Tells the server how long this page has been on screen this shift. Called every 30 seconds, and whenever the app is hidden or shown. */
   beat: () => Promise<void>;
-  /** These two throw a message fit to show. */
-  clockIn: (name: InternName) => Promise<void>;
+  /** These two throw a message fit to show; clockIn a NameTaken when that name is on the clock already and `join` doesn't say it is the same person. */
+  clockIn: (name: InternName, join?: boolean) => Promise<void>;
   clockOut: () => Promise<void>;
+  /** "Not you?": this device forgets the name. The shift goes on for whoever it belongs to. */
+  leave: () => void;
 }
 
-const NAME_KEY = "qdj-intern-name";
-/** Used where the browser won't store anything. */
+export class NameTaken extends Error {}
+
+export const NAME_KEY = "qdj-intern-name";
+/** Used only where the browser won't store the name, so another tab's clocking out or in is never missed. */
 let nameHere: InternName | null = null;
 
 /** The name this device is clocked in under, or null. Interns can share an account, so each device has to remember who is using it. */
@@ -30,12 +34,12 @@ export function clockedInAs(): InternName | null {
 }
 
 function remember(name: InternName | null): void {
-  nameHere = name;
+  nameHere = null;
   try {
     if (name) localStorage.setItem(NAME_KEY, name);
     else localStorage.removeItem(NAME_KEY);
   } catch {
-    // kept for as long as this page is open
+    nameHere = name; // for as long as this page is open
   }
 }
 
@@ -47,9 +51,10 @@ async function ask(method: string, name: InternName | null, body?: object): Prom
     keepalive: method === "PATCH", // so the one sent as the app is hidden or closed still arrives
     ...(inBody ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ name, ...body }) } : {}),
   });
-  const data = (await res.json().catch(() => null)) as (ClockState & { error?: string }) | null;
+  const data = (await res.json().catch(() => null)) as (ClockState & { error?: string; taken?: boolean }) | null;
+  if (data?.taken) throw new NameTaken(data.error);
   if (!res.ok || !data) throw new Error(data?.error || "Couldn't reach the clock. Please try again.");
-  return { isIntern: data.isIntern, shift: data.shift };
+  return { isIntern: data.isIntern, shift: data.shift, onClock: data.onClock };
 }
 
 /** The intern clock of whoever is clocked in on this device, as the server last described it. The server keeps the time; this only reports it and shows it. */
@@ -71,12 +76,25 @@ export const useInternClock = create<InternClockStore>((set, get) => {
     syncedAt: 0,
     load: () => (get().shift ? get().beat() : take("GET").catch(() => {})),
     beat: async () => {
+      // Another tab changed who is clocked in here: this page's time was the last person's, so it isn't sent for the new one.
+      if (get().shift?.name !== clockedInAs()) return take("GET").catch(() => {});
       // A total, not what is new: one that never arrives is made up for by the next, and one whose answer is lost isn't counted again.
       const total = screen.update(Date.now(), document.visibilityState === "visible");
       await take("PATCH", { body: { source, total } }).catch(() => {});
     },
-    clockIn: (name) => take("POST", { name }),
+    clockIn: async (name, join = false) => {
+      // Someone may have clocked in on this device in another tab since this one last asked: their shift stands.
+      if (clockedInAs()) await take("GET");
+      const here = get().shift;
+      if (here && here.name !== name) throw new Error(`${here.name} is already clocked in on this device.`);
+      if (!here) await take("POST", { name, body: { join } });
+    },
     clockOut: () => take("DELETE"),
+    leave: () => {
+      remember(null);
+      set({ shift: null });
+      void get().load(); // who is on the clock, for the menu
+    },
   };
 });
 

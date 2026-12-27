@@ -26,6 +26,12 @@ export async function closeShift(id: string, now = new Date()): Promise<void> {
   await prisma.internShift.updateMany({ where: { id, openKey: { not: null } }, data: { openKey: null, endedAt: now } });
 }
 
+/** The clock of a device nobody is clocked in on, with who is on the clock elsewhere so the name menu can say so. */
+async function offClock(userId: string): Promise<ClockState> {
+  const open = await prisma.internShift.findMany({ where: { userId, openKey: { not: null } }, select: { name: true } });
+  return { isIntern: true, shift: null, onClock: open.map((s) => s.name) };
+}
+
 /**
  * Where the clock of the intern called `name` stands (null: nobody is clocked in on the asking device). With `beat` (null: one that made no sense) its time is credited first. A
  * shift with its 30 minutes served and its report in is closed here.
@@ -47,21 +53,23 @@ export async function loadClock(userId: string, name: InternName | null, { beat,
     }
     shift = await openShift(userId, name);
   }
-  if (!shift) return { isIntern: true, shift: null };
+  if (!shift) return offClock(userId);
   const { activeSec } = shift;
   const reported = shift.finding !== null;
   if (reported && timeServed(activeSec)) {
     await closeShift(shift.id, now);
-    return { isIntern: true, shift: null };
+    return offClock(userId);
   }
-  return { isIntern: true, shift: { id: shift.id, name: shift.name, startedAt: shift.startedAt.toISOString(), activeSec, reported } };
+  return { isIntern: true, onClock: [], shift: { id: shift.id, name: shift.name, startedAt: shift.startedAt.toISOString(), activeSec, reported } };
 }
 
-/** Clocks in under `name`. With a shift already open under that name (another tab or device) that one stands. */
-export async function clockIn(userId: string, name: InternName): Promise<void> {
+/** Clocks in under `name`. False when a shift is already open under that name (another tab or device): that one stands, and only its owner should carry on with it. */
+export async function clockIn(userId: string, name: InternName): Promise<boolean> {
   try {
     await prisma.internShift.create({ data: { userId, name, openKey: openKey(userId, name) } });
+    return true;
   } catch (err) {
     if (!isUniqueClash(err)) throw err;
+    return false;
   }
 }

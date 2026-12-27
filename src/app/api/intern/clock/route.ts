@@ -17,17 +17,19 @@ async function handleGET(request: Request) {
   return reply(await loadClock(userId, nameInUrl(request)));
 }
 
-/** POST { name }: clock in. PATCH { name, source, total }: how long one open page has been on screen this shift, sent every 30 seconds while clocked in. Both answer the clock's new state. */
+/** POST { name, join?: true }: clock in. A name that is already on the clock is refused (409, `taken`) unless `join` says it is the same person on another device. */
 async function handlePOST(request: Request) {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
-  const body = (await request.json().catch(() => null)) as { name?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { name?: unknown; join?: unknown } | null;
   if (!isInternName(body?.name)) return jsonError(400, "Pick your name from the list.");
   if (!(await isInternAccount(userId))) return jsonError(403, "This account isn't set up for the intern clock.");
-  await clockIn(userId, body.name);
+  const started = await clockIn(userId, body.name);
+  if (!started && body.join !== true) return NextResponse.json({ error: `${body.name} is already on the clock.`, taken: true }, { status: 409 });
   return reply(await loadClock(userId, body.name));
 }
 
+/** PATCH { name, source, total }: how long one open page has been on screen this shift, sent every 30 seconds while clocked in. */
 async function handlePATCH(request: Request) {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
