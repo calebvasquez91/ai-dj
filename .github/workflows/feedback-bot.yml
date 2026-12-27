@@ -7,7 +7,7 @@ name: Feedback bot
 #   fix      reads the feedback and has the Claude key; Claude can only read and edit files (no commands), and GitHub access is read-only.
 #            Nothing in the checkout is run after Claude has been in it: the bot's scripts run from a copy made before, and .git is moved away
 #   check    runs the changed code's tests, with no secrets at all
-#   publish  may write to the repository, and never runs the changed code; it refuses a patch outside the allowed files (guard.mjs)
+#   publish  may write to the repository, and never runs the changed code; it refuses a patch outside the short list the bot may edit (guard.mjs)
 # It never merges. Vercel makes no preview of feedback-bot/* branches (vercel.json), since previews hold the live database's password.
 
 on:
@@ -53,6 +53,8 @@ jobs:
       - name: Put the bot's scripts and the repository's .git out of Claude's reach
         run: |
           cp -r scripts/feedback-bot "$RUNNER_TEMP/bot"
+          mkdir "$RUNNER_TEMP/bot/node_modules"
+          cp -r node_modules/typescript "$RUNNER_TEMP/bot/node_modules/"
           mv .git "$RUNNER_TEMP/repo.git"
       - name: Write a fix
         env:
@@ -121,13 +123,23 @@ jobs:
         with:
           name: fix
           path: ${{ runner.temp }}/fix
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+      # Before the patch goes on, so the copy that judges it is ours. The parser comes from the lockfile, and nothing it brings is run.
+      - name: Set the bot's scripts apart
+        run: |
+          cp -r scripts/feedback-bot "$RUNNER_TEMP/bot"
+          npm ci --ignore-scripts
+          mkdir "$RUNNER_TEMP/bot/node_modules"
+          cp -r node_modules/typescript "$RUNNER_TEMP/bot/node_modules/"
       - run: git apply --index "$RUNNER_TEMP/fix/fix.patch"
       - name: Open the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           FEEDBACK_BOT_SECRET: ${{ secrets.FEEDBACK_BOT_SECRET }}
           CHECKS: ${{ needs.check.result }}
-        run: node scripts/feedback-bot/publish.mjs
+        run: node "$RUNNER_TEMP/bot/publish.mjs"
 
   failed:
     needs: [fix, check, publish]
