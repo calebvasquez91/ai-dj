@@ -60,15 +60,20 @@ async function ask(method: string, name: InternName | null, body?: object): Prom
 /** The intern clock of whoever is clocked in on this device, as the server last described it. The server keeps the time; this only reports it and shows it. */
 export const useInternClock = create<InternClockStore>((set, get) => {
   const screen = new ScreenTime();
-  /** This page, to the server: its totals are its own, apart from another tab's or device's. Not a secret. */
-  const source = Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 10).padEnd(8, "0")).join("");
+  const newSource = () => Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 10).padEnd(8, "0")).join("");
+  /** This page's count, to the server: its totals are its own, apart from another tab's or device's. Not a secret. */
+  let source = newSource();
   const take = async (method: string, { name = clockedInAs(), body }: { name?: InternName | null; body?: object } = {}) => {
     const before = clockedInAs();
     const state = await ask(method, name, body);
     if (clockedInAs() !== before) return; // someone clocked in or out here while this was on its way: it is about how things were
     if ((state.shift ? name : null) !== before) remember(state.shift ? name : null);
     // A new shift starts from nothing: time from before it isn't its own.
-    if (state.shift?.id !== get().shift?.id) screen.reset(Date.now(), document.visibilityState === "visible");
+    // Under a new id, or someone back in the same shift would earn nothing until this count passed the one the server remembers.
+    if (state.shift?.id !== get().shift?.id) {
+      screen.reset(Date.now(), document.visibilityState === "visible");
+      source = newSource();
+    }
     set({ ...state, syncedAt: Date.now() });
   };
   return {
