@@ -5,7 +5,7 @@ import { formatFeedbackEmail, parseFeedbackBody } from "@/lib/feedback";
 import { startFix } from "@/lib/feedbackBot";
 import { MAX_BODY_WITH_IMAGES, parseImages, type StoredImage } from "@/lib/feedbackImages";
 import { deleteFeedbackImages, saveFeedbackImages } from "@/lib/feedbackImagesServer";
-import { isFinding, reportProblem } from "@/lib/internShift";
+import { isFinding, mainFinding, reportProblem } from "@/lib/internShift";
 import { isInternAccount, loadClock, openShift } from "@/lib/internShiftServer";
 import { sendFeedbackMail } from "@/lib/mailer";
 import { prisma } from "@/lib/prisma";
@@ -98,10 +98,12 @@ async function handlePOST(request: Request) {
   }
 
   const row = { userId, rating, comment, page, appVersion: appVersion(), userAgent, createdAt };
-  const detail = shift || stored.length > 0 ? { internName: shift?.name ?? null, shiftId: shift?.id ?? null, finding, imagesJson: stored.length > 0 ? JSON.stringify(stored) : null } : null;
+  const detail = shift || stored.length > 0 ? { internName: shift?.name ?? null, finding, imagesJson: stored.length > 0 ? JSON.stringify(stored) : null } : null;
   let savedId: string | null = null;
   try {
-    const saved = await prisma.feedback.create({ data: detail ? { ...row, detail: { create: detail } } : row });
+    const create = prisma.feedback.create({ data: detail ? { ...row, detail: { create: detail } } : row });
+    // Together, so a report is never saved without counting for the shift, or the other way round.
+    const [saved] = shift && finding ? await prisma.$transaction([create, prisma.internShift.update({ where: { id: shift.id }, data: { finding: mainFinding(shift.finding, finding) } })]) : [await create];
     savedId = saved.id;
   } catch (err) {
     console.error("[feedback] could not save a copy:", err);

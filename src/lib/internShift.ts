@@ -17,14 +17,46 @@ export const SHIFT_MIN_SEC = SHIFT_MIN_MINUTES * 60;
 
 /** How often an open, visible app says so while clocked in. */
 export const BEAT_MS = 30_000;
-/** The most time one heartbeat can add: a little over the interval, so a slow network loses nothing and a closed app (a gap of minutes or hours) gains almost nothing. */
-export const MAX_BEAT_CREDIT_SEC = 45;
+/** How far past the server's last word the countdown runs by itself. */
+export const MAX_SHOWN_AHEAD_SEC = 45;
+/** The most one heartbeat can add: enough to catch up after a few minutes offline. */
+export const MAX_BEAT_CREDIT_SEC = 300;
 
-/** Seconds to credit for a heartbeat arriving `now` after the last one. */
-export function beatCredit(lastBeatAt: Date, now: Date): number {
-  const gap = Math.floor((now.getTime() - lastBeatAt.getTime()) / 1000);
-  if (gap <= 0) return 0;
-  return gap <= MAX_BEAT_CREDIT_SEC ? gap : 0;
+/**
+ * Seconds to credit for a heartbeat: what the browser says the app was on screen since its last one, but never more than has really passed
+ * since the server last heard, so two tabs (or a made-up number) can't run the clock faster than time.
+ */
+export function beatCredit(lastBeatAt: Date, now: Date, onScreenSec: unknown): number {
+  if (typeof onScreenSec !== "number" || !Number.isFinite(onScreenSec)) return 0;
+  const passed = Math.round((now.getTime() - lastBeatAt.getTime()) / 1000);
+  return Math.max(0, Math.min(Math.floor(onScreenSec), passed, MAX_BEAT_CREDIT_SEC));
+}
+
+/** A longer silence than this between two updates while "visible" is a sleeping device, not a person using the app. */
+const MAX_STRETCH_MS = 60_000;
+
+/** Adds up how long the app has been on screen since the server was last told, across being hidden and shown and across failed heartbeats. */
+export class ScreenTime {
+  private pendingMs = 0;
+  /** When the current stretch on screen was last added up; null while hidden. */
+  private since: number | null = null;
+
+  reset(now: number, visible: boolean): void {
+    this.pendingMs = 0;
+    this.since = visible ? now : null;
+  }
+
+  /** Adds the stretch since the last call, notes whether the app is on screen from here on, and returns the whole seconds not yet sent. */
+  update(now: number, visible: boolean): number {
+    if (this.since !== null) this.pendingMs += Math.min(MAX_STRETCH_MS, Math.max(0, now - this.since));
+    this.since = visible ? now : null;
+    return Math.floor(this.pendingMs / 1000);
+  }
+
+  /** The server has these. */
+  sent(seconds: number): void {
+    this.pendingMs = Math.max(0, this.pendingMs - seconds * 1000);
+  }
 }
 
 /** What an intern can say they found. */
@@ -34,6 +66,11 @@ export const FINDING_LABELS: Record<Finding, string> = { issue: "Needs fixing", 
 
 export function isFinding(value: unknown): value is Finding {
   return typeof value === "string" && (FINDINGS as readonly string[]).includes(value);
+}
+
+/** The finding a shift is remembered by when it had several reports: the one that most needs attention. */
+export function mainFinding(a: string | null, b: Finding): Finding {
+  return isFinding(a) && FINDINGS.indexOf(a) < FINDINGS.indexOf(b) ? a : b;
 }
 
 /** The shortest comment that counts as a report: enough to say something, not enough to be a chore. */

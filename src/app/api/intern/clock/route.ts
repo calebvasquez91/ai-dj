@@ -13,7 +13,7 @@ async function handleGET() {
   return reply(await loadClock(userId));
 }
 
-/** POST { name }: clock in. PATCH: "the app is open on screen", sent every 30 seconds while clocked in. Both answer the clock's new state. */
+/** POST { name }: clock in. PATCH { seconds }: how long the app was on screen since the last one, sent every 30 seconds while clocked in. Both answer the clock's new state. */
 async function handlePOST(request: Request) {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
@@ -24,17 +24,18 @@ async function handlePOST(request: Request) {
   return reply(await loadClock(userId));
 }
 
-async function handlePATCH() {
+async function handlePATCH(request: Request) {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
-  return reply(await loadClock(userId, { beat: true }));
+  const body = (await request.json().catch(() => null)) as { seconds?: unknown } | null;
+  return reply(await loadClock(userId, { onScreenSec: body?.seconds ?? 0 }));
 }
 
 /** DELETE: clock out. loadClock closes a shift that is complete, so one still open here is missing its time or its report. */
 async function handleDELETE() {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
-  const state = await loadClock(userId, { beat: true });
+  const state = await loadClock(userId);
   if (state.shift) return jsonError(409, `Clocking out needs ${SHIFT_MIN_MINUTES} minutes in the app and your feedback.`);
   return reply(state);
 }

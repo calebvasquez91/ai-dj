@@ -53,6 +53,11 @@ export function FeedbackDialog({
   const shift = useInternClock((s) => s.shift);
   const locked = reportIsDue(shift);
   const problem = shift ? reportProblem(finding, comment) : null;
+  // Someone may have clocked in on another device since this page loaded, and then the form has to ask what they found.
+  const loadClock = useInternClock((s) => s.load);
+  useEffect(() => {
+    void loadClock();
+  }, [loadClock]);
   /** What was sent was an intern's report. */
   const [sentReport, setSentReport] = useState(false);
   const starRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -70,6 +75,11 @@ export function FeedbackDialog({
       else if (before && before !== document.body && document.contains(before)) before.focus();
     };
   }, []);
+
+  // Locking takes the Close button away, and focus with it if it was there: bring it back in, or Tab would go on in the page behind.
+  useEffect(() => {
+    if (locked && !dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus();
+  }, [locked]);
 
   // Tab and Shift+Tab stay inside the pop-up (it is modal: the page behind it is not reachable).
   function onDialogKeyDown(e: React.KeyboardEvent) {
@@ -152,6 +162,7 @@ export function FeedbackDialog({
       onSent();
     } catch (err) {
       setStatus("idle");
+      void loadClock(); // refused because of a shift this page didn't know about? Then the form now asks for the rest
       if (err instanceof DOMException && (err.name === "TimeoutError" || err.name === "AbortError")) {
         setError("That's taking longer than expected. Please try again in a moment.");
       } else {
@@ -198,9 +209,11 @@ export function FeedbackDialog({
                 </h2>
                 <p className="text-sm text-muted">{locked ? `Your ${SHIFT_MIN_MINUTES} minutes are up. Send your report to clock out.` : "Tap a star to rate it."}</p>
               </div>
-              <button type="button" hidden={locked} onClick={onDismiss} className="btn-icon text-muted hover:text-foreground" title="Close" aria-label="Close">
-                ✕
-              </button>
+              {!locked && (
+                <button type="button" onClick={onDismiss} className="btn-icon text-muted hover:text-foreground" title="Close" aria-label="Close">
+                  ✕
+                </button>
+              )}
             </div>
 
             <InternClock />
@@ -316,9 +329,11 @@ export function FeedbackDialog({
 
             <div className="flex items-center justify-end gap-2">
               {shift && problem && rating > 0 && <p className="mr-auto text-xs text-muted">{problem}</p>}
-              <button type="button" hidden={locked} onClick={onDismiss} disabled={status === "sending"} className="btn-outline">
-                Maybe later
-              </button>
+              {!locked && (
+                <button type="button" onClick={onDismiss} disabled={status === "sending"} className="btn-outline">
+                  Maybe later
+                </button>
+              )}
               <button type="button" onClick={send} disabled={rating < 1 || adding || problem !== null || status === "sending"} className="btn">
                 {status === "sending" ? "Sending…" : "Send feedback"}
               </button>

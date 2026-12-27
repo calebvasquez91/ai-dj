@@ -30,7 +30,8 @@ export default async function FeedbackInboxPage({
       </div>
       {result.ok ? (
         <>
-          <MarkFeedbackSeen asOf={result.data.asOf} />
+          {/* Only the full list, from its newest: a filtered or older page doesn't show everything that is new. */}
+          {query.rating === null && result.data.page === 1 && <MarkFeedbackSeen asOf={result.data.asOf} />}
           <FeedbackInboxView data={result.data} rating={query.rating} botReady={botConfig() !== null} />
         </>
       ) : result.reason === "no-table" ? (

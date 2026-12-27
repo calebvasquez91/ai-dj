@@ -16,6 +16,7 @@ vi.mock("@/lib/feedbackInbox", async (importOriginal) => ({
   loadFeedbackInbox: mocks.load,
 }));
 
+import { MarkFeedbackSeen } from "@/components/FeedbackBadge";
 import FeedbackInboxPage from "./page";
 
 const props = (params: Record<string, string> = {}) => ({ searchParams: Promise.resolve(params) });
@@ -41,6 +42,18 @@ describe("the feedback inbox page's gate", () => {
     const query = mocks.load.mock.calls[0][0];
     expect(query).toMatchObject({ rating: 2, page: 3 });
     expect(query.asOf.toISOString()).toBe("2026-11-13T12:00:00.000Z");
+  });
+
+  it("counts feedback as seen only from the full list's first page, never from one that may be hiding something new", async () => {
+    mocks.owner = { user: { id: "cmowner0001" } };
+    const marks = async (params: Record<string, string>, page = 1) => {
+      mocks.load.mockResolvedValue({ ok: true, data: { asOf: "2026-12-27T12:00:00.000Z", page } });
+      const find = (node: unknown): boolean => Array.isArray(node) ? node.some(find) : typeof node === "object" && node !== null && "props" in node && ((node as { type?: unknown }).type === MarkFeedbackSeen || find((node as { props: { children?: unknown } }).props.children));
+      return find(await FeedbackInboxPage(props(params)));
+    };
+    expect(await marks({})).toBe(true);
+    expect(await marks({ rating: "5" })).toBe(false);
+    expect(await marks({ page: "2" }, 2)).toBe(false);
   });
 
   it("says plainly when the table doesn't exist, or the load failed, instead of a blank page", async () => {

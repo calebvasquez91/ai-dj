@@ -8,8 +8,8 @@ import { secondsNow, useInternClock } from "@/lib/internClock";
 import { BEAT_MS, INTERN_NAMES, SHIFT_MIN_MINUTES, reportIsDue, timeLeft, timeServed, type InternName } from "@/lib/internShift";
 
 /**
- * Mounted once in the app shell. Asks whether this account is an intern's and, while they are clocked in, tells the server every 30 seconds
- * that the app is open on screen. When the 30 minutes are done and no report has been sent, it brings the feedback form up.
+ * Mounted once in the app shell. Asks whether this account is an intern's and, while they are clocked in, tells the server how long the app
+ * has been open on screen: every 30 seconds, and as it is hidden or shown. When the 30 minutes are done and no report has been sent, it brings the feedback form up.
  */
 export function InternClockHost() {
   const load = useInternClock((s) => s.load);
@@ -24,15 +24,15 @@ export function InternClockHost() {
 
   useEffect(() => {
     if (!shiftId) return;
-    const onScreen = () => {
-      if (document.visibilityState === "visible") void beat();
-    };
-    onScreen();
-    const timer = setInterval(onScreen, BEAT_MS);
-    document.addEventListener("visibilitychange", onScreen);
+    const send = () => void beat();
+    send();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") send();
+    }, BEAT_MS);
+    document.addEventListener("visibilitychange", send);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", onScreen);
+      document.removeEventListener("visibilitychange", send);
     };
   }, [shiftId, beat]);
 

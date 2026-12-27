@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   intern: false,
   shift: null as object | null,
   loadClock: vi.fn(),
+  updateShift: vi.fn(),
   startFix: vi.fn(),
   saveImages: vi.fn(),
   deleteImages: vi.fn(),
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/auth", () => ({ auth: vi.fn(async () => (mocks.user ? { user: mocks.user } : null)) }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { feedback: { create: mocks.create, update: mocks.update, count: mocks.count, findFirst: mocks.findFirst } },
+  prisma: { feedback: { create: mocks.create, update: mocks.update, count: mocks.count, findFirst: mocks.findFirst }, internShift: { update: mocks.updateShift }, $transaction: (all: Promise<unknown>[]) => Promise.all(all) },
 }));
 vi.mock("@/lib/internShiftServer", () => ({ isInternAccount: async () => mocks.intern, openShift: async () => mocks.shift, loadClock: mocks.loadClock }));
 vi.mock("@/lib/feedbackBot", () => ({ startFix: mocks.startFix }));
@@ -52,6 +53,7 @@ beforeEach(() => {
   mocks.intern = false;
   mocks.shift = null;
   mocks.loadClock.mockReset().mockResolvedValue({});
+  mocks.updateShift.mockReset().mockResolvedValue({});
   mocks.startFix.mockReset().mockResolvedValue("started");
   mocks.saveImages.mockReset().mockResolvedValue([{ key: "k1", type: "image/png" }]);
   mocks.deleteImages.mockReset();
@@ -222,7 +224,7 @@ describe("screenshots, intern reports and the fix bot", () => {
   const png = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString("base64")}`;
   const onShift = () => {
     mocks.intern = true;
-    mocks.shift = { id: "s1", name: "Mika" };
+    mocks.shift = { id: "s1", name: "Mika", finding: null };
   };
 
   it("keeps the screenshots with the feedback, and refuses what isn't a picture", async () => {
@@ -245,7 +247,8 @@ describe("screenshots, intern reports and the fix bot", () => {
     expect((await POST(post({ rating: 4, finding: "issue", comment: "bad" }))).status).toBe(400);
     expect(mocks.create).not.toHaveBeenCalled();
     expect((await POST(post({ rating: 4, finding: "issue", comment: "The skip button does nothing" }))).status).toBe(201);
-    expect(mocks.create.mock.calls[0][0].data.detail.create).toMatchObject({ internName: "Mika", shiftId: "s1", finding: "issue" });
+    expect(mocks.create.mock.calls[0][0].data.detail.create).toMatchObject({ internName: "Mika", finding: "issue" });
+    expect(mocks.updateShift).toHaveBeenCalledWith({ where: { id: "s1" }, data: { finding: "issue" } }); // on the shift itself, so deleting the feedback can't undo it
     expect(mocks.loadClock).toHaveBeenCalled();
   });
 

@@ -290,9 +290,11 @@ model InternShift {
   openKey   String?   @unique
   startedAt DateTime  @default(now())
   endedAt   DateTime?
-  /// Seconds the app was open on screen during the shift, credited by the server from heartbeats (never a number the browser sends).
+  /// Seconds the app was open on screen during the shift, from heartbeats, never more than has really passed.
   activeSec  Int       @default(0)
   lastBeatAt DateTime  @default(now())
+  /// What was reported during it: "issue" | "improvement" | "none", or null for nothing yet. Kept here so deleting the feedback doesn't undo the shift.
+  finding    String?
 
   @@index([userId, startedAt])
   @@index([startedAt])
@@ -303,8 +305,7 @@ model FeedbackDetail {
   feedbackId String   @id
   feedback   Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
   internName String?
-  /// The shift it was sent in, and what the intern found: "issue" | "improvement" | "none".
-  shiftId    String?
+  /// What the intern found: "issue" | "improvement" | "none".
   finding    String?
   /// JSON list of { key, type }: where each screenshot is stored. Never sent to a browser; the admin route serves the pictures.
   imagesJson String?

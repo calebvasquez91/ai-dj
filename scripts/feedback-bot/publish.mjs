@@ -2,12 +2,13 @@
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { report } from "./app.mjs";
-import { cleanSummary, parseRaw, refusal } from "./guard.mjs";
+import { cleanSummary, refusal, stagedFiles } from "./guard.mjs";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
 const tmp = process.env.RUNNER_TEMP;
 
-const reason = refusal(parseRaw(run("git", "diff", "--cached", "--raw", "-z", "--no-renames")));
+// Checked again here: this job is the one that can write to the repository.
+const reason = refusal(stagedFiles());
 if (reason) {
   await report("failed", { note: `${reason} The bot isn't allowed to, so no pull request was opened.` });
   console.log(reason);

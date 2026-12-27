@@ -4,7 +4,8 @@ name: Feedback bot
 # this repository, its runs and their logs are public: never print the feedback, and never put it in an input, an output or a file name.
 #
 # Feedback is written by people we don't control, so no job holds more than it needs:
-#   fix      reads the feedback and has the Claude key; Claude can only read and edit files (no commands), and GitHub access is read-only
+#   fix      reads the feedback and has the Claude key; Claude can only read and edit files (no commands), and GitHub access is read-only.
+#            Nothing in the checkout is run after Claude has been in it: the bot's scripts run from a copy made before, and .git is moved away
 #   check    runs the changed code's tests, with no secrets at all
 #   publish  may write to the repository, and never runs the changed code; it refuses a patch outside the allowed files (guard.mjs)
 # It never merges. Vercel makes no preview of feedback-bot/* branches (vercel.json), since previews hold the live database's password.
@@ -49,6 +50,10 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm install --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.357
+      - name: Put the bot's scripts and the repository's .git out of Claude's reach
+        run: |
+          cp -r scripts/feedback-bot "$RUNNER_TEMP/bot"
+          mv .git "$RUNNER_TEMP/repo.git"
       - name: Write a fix
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -56,17 +61,13 @@ jobs:
           "$RUNNER_TEMP/claude/node_modules/.bin/claude" --print --restricted --strict-mcp-config --no-session-persistence \
             --model claude-sonnet-5-6 --max-budget-usd 3 --permission-mode acceptEdits --permission-prompts none \
             --tools "Read,Edit,Write,Glob,Grep" --output-format json \
-            < scripts/feedback-bot/prompt.md > "$RUNNER_TEMP/result.json"
+            < "$RUNNER_TEMP/bot/prompt.md" > "$RUNNER_TEMP/result.json"
       - name: Collect the patch
         id: patch
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FEEDBACK_BOT_SECRET: ${{ secrets.FEEDBACK_BOT_SECRET }}
-        run: |
-          rm -rf .feedback-bot
-          git add -A
-          git diff --cached --binary > "$RUNNER_TEMP/fix.patch"
-          node scripts/feedback-bot/collect.mjs
+        run: node "$RUNNER_TEMP/bot/collect.mjs"
       - if: steps.patch.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:

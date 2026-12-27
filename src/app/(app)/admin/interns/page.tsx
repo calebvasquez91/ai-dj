@@ -16,8 +16,7 @@ async function load() {
     prisma.user.findMany({ orderBy: { createdAt: "desc" }, take: MAX_ACCOUNTS, select: { id: true, email: true, name: true, internAccount: { select: { userId: true } } } }),
     prisma.internShift.findMany({ orderBy: { startedAt: "desc" }, take: MAX_SHIFTS }),
   ]);
-  const reports = await prisma.feedbackDetail.findMany({ where: { shiftId: { in: shifts.map((s) => s.id) } }, select: { shiftId: true, finding: true } });
-  return { users, shifts, reports };
+  return { users, shifts };
 }
 
 /** The admin's intern page: which accounts are interns', and each shift with its time in the app and what was reported. A 404 for anyone else. */
@@ -51,14 +50,14 @@ export default async function InternsPage() {
             {data.shifts.length === 0 && <p className="text-sm text-muted">Nobody has clocked in yet.</p>}
             <ul className="flex flex-col gap-2">
               {data.shifts.map((s) => {
-                const found = data.reports.filter((r) => r.shiftId === s.id).flatMap((r) => (isFinding(r.finding) ? [FINDING_LABELS[r.finding]] : []));
-                const complete = timeServed(s.activeSec) && found.length > 0;
+                const found = isFinding(s.finding) ? FINDING_LABELS[s.finding] : null;
+                const complete = timeServed(s.activeSec) && found !== null;
                 return (
                   <li key={s.id} className="card p-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                     <span className="font-semibold">{s.name}</span>
                     <LocalTime iso={s.startedAt.toISOString()} className="text-xs text-muted" />
                     <span>{Math.floor(s.activeSec / 60)} min in the app</span>
-                    <span className="text-muted">{found.length > 0 ? found.join(", ") : "No report"}</span>
+                    <span className="text-muted">{found ?? "No report"}</span>
                     <span className={`ml-auto text-xs font-semibold ${complete ? "text-accent-purple" : "text-accent-pink"}`}>{complete ? "Complete" : s.openKey ? "On the clock" : "Incomplete"}</span>
                   </li>
                 );

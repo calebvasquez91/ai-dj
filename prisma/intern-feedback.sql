@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS "InternShift" (
     "endedAt" TIMESTAMP(3),
     "activeSec" INTEGER NOT NULL DEFAULT 0,
     "lastBeatAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "finding" TEXT,
     CONSTRAINT "InternShift_pkey" PRIMARY KEY ("id")
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "InternShift_openKey_key" ON "InternShift"("openKey");
@@ -33,7 +34,6 @@ CREATE INDEX IF NOT EXISTS "InternShift_startedAt_idx" ON "InternShift"("started
 CREATE TABLE IF NOT EXISTS "FeedbackDetail" (
     "feedbackId" TEXT NOT NULL,
     "internName" TEXT,
-    "shiftId" TEXT,
     "finding" TEXT,
     "imagesJson" TEXT,
     CONSTRAINT "FeedbackDetail_pkey" PRIMARY KEY ("feedbackId")

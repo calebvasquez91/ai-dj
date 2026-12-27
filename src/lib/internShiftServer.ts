@@ -17,32 +17,35 @@ export async function isInternAccount(userId: string): Promise<boolean> {
 
 export const openShift = (userId: string) => prisma.internShift.findUnique({ where: { openKey: userId } });
 
-const hasReport = async (shiftId: string) => (await prisma.feedbackDetail.count({ where: { shiftId, finding: { not: null } } })) > 0;
-
 /** Closes the shift if it is still open. Safe to call twice. */
 export async function closeShift(id: string, now = new Date()): Promise<void> {
   await prisma.internShift.updateMany({ where: { id, openKey: { not: null } }, data: { openKey: null, endedAt: now } });
 }
 
 /**
- * Where the account's clock stands. With `beat`, the app is open on screen right now, so the time since the last beat is credited first. A
+ * Where the account's clock stands. With `onScreenSec` (a heartbeat: how long the app was on screen since the last one) that is credited first. A
  * shift with its 30 minutes served and its report in is closed here.
  */
-export async function loadClock(userId: string, { beat = false, now = new Date() }: { beat?: boolean; now?: Date } = {}): Promise<ClockState> {
+export async function loadClock(userId: string, { onScreenSec, now = new Date() }: { onScreenSec?: unknown; now?: Date } = {}): Promise<ClockState> {
   if (!(await isInternAccount(userId))) return NO_CLOCK;
-  const shift = await openShift(userId);
-  if (!shift) return { isIntern: true, shift: null };
-  let activeSec = shift.activeSec;
-  if (beat) {
-    const credit = beatCredit(shift.lastBeatAt, now);
-    // Only if no other beat got in first (a second tab): the same seconds must not count twice.
+  let shift = await openShift(userId);
+  // Written only if no other beat got in first (a second tab, or two close together): then it is worked out again from what that one left.
+  for (let tries = 0; shift && onScreenSec !== undefined && tries < 3; tries++) {
+    const credit = beatCredit(shift.lastBeatAt, now, onScreenSec);
+    const lastBeatAt = now > shift.lastBeatAt ? now : shift.lastBeatAt;
     const { count } = await prisma.internShift.updateMany({
       where: { id: shift.id, openKey: { not: null }, lastBeatAt: shift.lastBeatAt },
-      data: { activeSec: { increment: credit }, lastBeatAt: now },
+      data: { activeSec: { increment: credit }, lastBeatAt },
     });
-    if (count > 0) activeSec += credit;
+    if (count > 0) {
+      shift = { ...shift, activeSec: shift.activeSec + credit };
+      break;
+    }
+    shift = await openShift(userId);
   }
-  const reported = await hasReport(shift.id);
+  if (!shift) return { isIntern: true, shift: null };
+  const { activeSec } = shift;
+  const reported = shift.finding !== null;
   if (reported && timeServed(activeSec)) {
     await closeShift(shift.id, now);
     return { isIntern: true, shift: null };
