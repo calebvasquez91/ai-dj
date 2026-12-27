@@ -293,6 +293,8 @@ model InternShift {
   /// Seconds the app was open on screen during the shift, from heartbeats, never more than has really passed.
   activeSec  Int       @default(0)
   lastBeatAt DateTime  @default(now())
+  /// JSON list of [page, seconds]: how much of each open page's time is counted already, so a repeated heartbeat adds nothing.
+  totalsJson String?
   /// What was reported during it: "issue" | "improvement" | "none", or null for nothing yet. Kept here so deleting the feedback doesn't undo the shift.
   finding    String?
 

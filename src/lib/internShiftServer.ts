@@ -1,6 +1,6 @@
 // Server-only. The intern clock's reads and writes (rules in lib/internShift.ts). Until prisma/intern-feedback.sql has been run nobody is an intern.
 import { prisma } from "@/lib/prisma";
-import { NO_CLOCK, beatCredit, timeServed, type ClockState, type InternName } from "@/lib/internShift";
+import { NO_CLOCK, beatCredit, timeServed, type Beat, type ClockState, type InternName } from "@/lib/internShift";
 
 const errorCode = (err: unknown) => (typeof err === "object" && err !== null ? (err as { code?: unknown }).code : undefined);
 export const isMissingTable = (err: unknown) => errorCode(err) === "P2021";
@@ -23,19 +23,19 @@ export async function closeShift(id: string, now = new Date()): Promise<void> {
 }
 
 /**
- * Where the account's clock stands. With `onScreenSec` (a heartbeat: how long the app was on screen since the last one) that is credited first. A
+ * Where the account's clock stands. With `beat` (null: one that made no sense) its time is credited first. A
  * shift with its 30 minutes served and its report in is closed here.
  */
-export async function loadClock(userId: string, { onScreenSec, now = new Date() }: { onScreenSec?: unknown; now?: Date } = {}): Promise<ClockState> {
+export async function loadClock(userId: string, { beat, now = new Date() }: { beat?: Beat | null; now?: Date } = {}): Promise<ClockState> {
   if (!(await isInternAccount(userId))) return NO_CLOCK;
   let shift = await openShift(userId);
   // Written only if no other beat got in first (a second tab, or two close together): then it is worked out again from what that one left.
-  for (let tries = 0; shift && onScreenSec !== undefined && tries < 3; tries++) {
-    const credit = beatCredit(shift.lastBeatAt, now, onScreenSec);
+  for (let tries = 0; shift && beat !== undefined && tries < 3; tries++) {
+    const { credit, totals } = beatCredit(shift, now, beat);
     const lastBeatAt = now > shift.lastBeatAt ? now : shift.lastBeatAt;
     const { count } = await prisma.internShift.updateMany({
       where: { id: shift.id, openKey: { not: null }, lastBeatAt: shift.lastBeatAt },
-      data: { activeSec: { increment: credit }, lastBeatAt },
+      data: { activeSec: { increment: credit }, lastBeatAt, totalsJson: JSON.stringify(totals) },
     });
     if (count > 0) {
       shift = { ...shift, activeSec: shift.activeSec + credit };

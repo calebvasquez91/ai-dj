@@ -2,7 +2,8 @@
 -- FeedbackInboxSeen in schema.prisma).
 --
 -- Additive and idempotent: it only creates five new tables with their indexes and foreign keys, and does nothing if they exist. It does
--- not touch any existing table. Run it once against the database (the same one local dev, previews and production all use):
+-- not touch any other table. Safe to run again: InternShift.totalsJson was added after its first run on 2026-12-27. Run it
+-- against the database (the same one local dev, previews and production all use):
 --
 --   npx prisma db execute --file prisma/intern-feedback.sql
 --
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS "InternShift" (
     "finding" TEXT,
     CONSTRAINT "InternShift_pkey" PRIMARY KEY ("id")
 );
+ALTER TABLE "InternShift" ADD COLUMN IF NOT EXISTS "totalsJson" TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS "InternShift_openKey_key" ON "InternShift"("openKey");
 CREATE INDEX IF NOT EXISTS "InternShift_userId_startedAt_idx" ON "InternShift"("userId", "startedAt");
 CREATE INDEX IF NOT EXISTS "InternShift_startedAt_idx" ON "InternShift"("startedAt");

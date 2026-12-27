@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { report } from "./app.mjs";
-import { cleanSummary, refusal, stagedFiles } from "./guard.mjs";
+import { cleanSummary, refusal, stagedChange } from "./guard.mjs";
 
 const tmp = process.env.RUNNER_TEMP;
 const gitArgs = [`--git-dir=${tmp}/repo.git`, "--work-tree=."];
@@ -18,7 +18,7 @@ const patch = execFileSync("git", [...gitArgs, "diff", "--cached", "--binary"], 
 
 // With no usable change, what happened goes to the app only: an uploaded file here is public.
 let changed = false;
-const reason = patch === "" ? null : refusal(stagedFiles(gitArgs));
+const reason = patch === "" ? null : refusal(stagedChange(gitArgs));
 if (patch === "") {
   await report("no-change", { note: summary });
 } else if (reason) {

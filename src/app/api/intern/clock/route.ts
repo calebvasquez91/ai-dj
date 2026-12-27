@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { apiHandler, jsonError, unauthorized } from "@/lib/apiRoute";
-import { SHIFT_MIN_MINUTES, isInternName } from "@/lib/internShift";
+import { SHIFT_MIN_MINUTES, isInternName, parseBeat } from "@/lib/internShift";
 import { clockIn, isInternAccount, loadClock } from "@/lib/internShiftServer";
 
 const reply = (body: unknown) => NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
@@ -13,7 +13,7 @@ async function handleGET() {
   return reply(await loadClock(userId));
 }
 
-/** POST { name }: clock in. PATCH { seconds }: how long the app was on screen since the last one, sent every 30 seconds while clocked in. Both answer the clock's new state. */
+/** POST { name }: clock in. PATCH { source, total }: how long one open page has been on screen this shift, sent every 30 seconds while clocked in. Both answer the clock's new state. */
 async function handlePOST(request: Request) {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
@@ -27,8 +27,7 @@ async function handlePOST(request: Request) {
 async function handlePATCH(request: Request) {
   const userId = (await auth())?.user?.id;
   if (!userId) return unauthorized();
-  const body = (await request.json().catch(() => null)) as { seconds?: unknown } | null;
-  return reply(await loadClock(userId, { onScreenSec: body?.seconds ?? 0 }));
+  return reply(await loadClock(userId, { beat: parseBeat(await request.json().catch(() => null)) }));
 }
 
 /** DELETE: clock out. loadClock closes a shift that is complete, so one still open here is missing its time or its report. */

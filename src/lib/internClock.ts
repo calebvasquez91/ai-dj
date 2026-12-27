@@ -8,7 +8,7 @@ interface InternClockStore extends ClockState {
   syncedAt: number;
   /** Asks where the clock stands (as a heartbeat when clocked in, so the countdown doesn't step back). */
   load: () => Promise<void>;
-  /** Tells the server how long the app has been on screen since it last heard. Called every 30 seconds, and whenever the app is hidden or shown. */
+  /** Tells the server how long this page has been on screen this shift. Called every 30 seconds, and whenever the app is hidden or shown. */
   beat: () => Promise<void>;
   /** These two throw a message fit to show. */
   clockIn: (name: InternName) => Promise<void>;
@@ -30,6 +30,8 @@ async function ask(method: string, body?: unknown): Promise<ClockState> {
 /** This account's intern clock, as the server last described it. The server keeps the time; this only reports it and shows it. */
 export const useInternClock = create<InternClockStore>((set, get) => {
   const screen = new ScreenTime();
+  /** This page, to the server: its totals are its own, apart from another tab's or device's. Not a secret. */
+  const source = Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 10).padEnd(8, "0")).join("");
   const take = async (method: string, body?: unknown) => {
     const state = await ask(method, body);
     // A new shift starts from nothing: time from before it isn't its own.
@@ -41,13 +43,9 @@ export const useInternClock = create<InternClockStore>((set, get) => {
     syncedAt: 0,
     load: () => (get().shift ? get().beat() : take("GET").catch(() => {})),
     beat: async () => {
-      const seconds = screen.update(Date.now(), document.visibilityState === "visible");
-      try {
-        await take("PATCH", { seconds });
-        screen.sent(seconds);
-      } catch {
-        // offline for a moment: the next one carries these seconds too
-      }
+      // A total, not what is new: one that never arrives is made up for by the next, and one whose answer is lost isn't counted again.
+      const total = screen.update(Date.now(), document.visibilityState === "visible");
+      await take("PATCH", { source, total }).catch(() => {});
     },
     clockIn: (name) => take("POST", { name }),
     clockOut: () => take("DELETE"),
