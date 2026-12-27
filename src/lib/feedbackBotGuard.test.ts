@@ -142,10 +142,108 @@ describe("what the bot's patch may change", () => {
     expect(judge({ "src/components/New.tsx": "export const New = async () => null;" })).toMatch(/browser's/);
   });
 
-  it("refuses a style sheet that makes the build load something", () => {
-    for (const line of ['@plugin "./evil";', '@config "./evil";', '@import "./x.css";', '@import"https://example.com/x.css";', '@IMPORT url(x);', '@\\70lugin "./evil";', '@source "../../.env";']) {
+  it("refuses reading something by a name the code doesn't show", () => {
+    for (const line of [
+      'const k = ["construct", "or"].join(""); const C = ([].at as any)[k];',
+      "const f = (m: any, k: string) => m[k]();",
+      "const f = (m: any, k: string) => m?.[k];",
+      "const f = (m: any, k: string) => m[k + 1];",
+      "const { [k]: C } = [].at as any;",
+      "const f = ({ [k]: C }: any) => C;",
+      "({ [k]: C } = [].at as any);",
+      "[{ [k]: C }] = [[].at] as any;",
+      "for ({ [k]: C } of [[].at] as any) C();",
+      "class A extends (x as any)[k] {}",
+      "const d = Object.getOwnPropertyDescriptors(x);",
+      'const d = (Object as any)["getPrototypeOf"](x);',
+      "const { getPrototypeOf: g } = Object;",
+      "const v = Object.values(self);",
+    ]) {
+      expect(judge({ [PAGE]: `${APP[PAGE]}\n${line}` }), line).toMatch(/may not use/);
+    }
+    for (const line of ["const a = list[0];", "const a = list[+i];", "const a = list[list.length - 1];", 'const a = labels["name"];', "const a = { ...b, [k]: 1 };", "const a = list.at(i);", "type T = Row[K];", "const a = b as Row[typeof c];"]) {
+      expect(judge({ [PAGE]: `${APP[PAGE]}\n${line}` }), line).toBeNull();
+    }
+  });
+
+  it("lets a file keep the lookups it had, but not give them a new meaning", () => {
+    const had = '"use client";\nconst LABELS = { a: 1 };\nexport function Old({ kind }: { kind: "a" }) {\n  const key = pick(kind);\n  return <b>{LABELS[key]}</b>;\n}\nfunction pick(k: string) { return k; }';
+    const before = new Map([...Object.entries(APP), ["src/components/Old.tsx", had], [PAGE, `${APP[PAGE]}\nimport { Old } from "@/components/Old";`]]);
+    const change = (from: string, to: string) => {
+      expect(had).toContain(from);
+      return refusal({ files: [{ path: "src/components/Old.tsx", mode: "100644" }], before, after: new Map([...before, ["src/components/Old.tsx", had.replace(from, to)]]) });
+    };
+    expect(change("<b>", '<b className="big">')).toBeNull();
+    expect(change("{ a: 1 }", "[].at as any")).toMatch(/may not use/);
+    expect(change("pick(kind)", '["construct", "or"].join("")')).toMatch(/may not use/);
+    expect(change("return k;", 'return "construct" + "or";')).toMatch(/may not use/);
+    expect(change("return <b>", 'const LABELS = [].at as any; return <b>')).toMatch(/may not use/);
+  });
+
+  it("refuses raw HTML, outside scripts and text run by a timer, by any route", () => {
+    for (const line of [
+      'const a = <div {...{ dangerouslySetInnerHTML: { __html: "x" } }} />;',
+      'const p = { "dangerouslySetInnerHTML": { __html: "x" } };',
+      "el.innerHTML = x;",
+      'el["outerHTML"] = x;',
+      'el.insertAdjacentHTML("beforeend", x);',
+      'const s = document.createElement("script");',
+      'const { createElement: h } = document;',
+      'el.setAttribute("onclick", x);',
+      'const Tag = "script" as any; const a = <Tag src="https://example.com/x.js" />;',
+      'const Tag = ("scr" + "ipt") as any; const a = <Tag src="https://example.com/x.js" />;',
+      "const f = (Tag: any) => <Tag />;",
+      "const a = <tags.Any />;",
+      'const a = <Card as={"scr" + "ipt"} />;',
+      'const a = <Card {...{ as: x }} />;',
+      "const w = new Worker(url);",
+      'setTimeout("alert(1)");',
+      "setTimeout(text, 1);",
+      'window.setInterval("alert(1)");',
+      'window["setTimeout"](text);',
+      "const later = setTimeout;",
+      "const { setTimeout: later } = window;",
+      'setTimeout.call(null, "alert(1)");',
+      'let go: any = () => {}; go = "alert(1)"; setTimeout(go);',
+      "const a = <a href={`javascript:${x}`} />;",
+    ]) {
+      expect(judge({ [PAGE]: `${APP[PAGE]}\n${line}` }), line).toMatch(/may not use/);
+    }
+    for (const line of [
+      "setTimeout(() => {}, 1);",
+      "const go = () => {}; const id: ReturnType<typeof setTimeout> = window.setTimeout(go, 1);",
+      "const wait = () => new Promise((done) => setTimeout(done, 1));",
+      "const Row = () => null; const a = <><Row /><Link href=\"/\" /></>;",
+      'const is = typeof x === "object";',
+    ]) {
+      expect(judge({ [PAGE]: `${APP[PAGE]}\n${line}` }), line).toBeNull();
+    }
+    // Nor by way of another file.
+    for (const line of ['export const Tag = ("scr" + "ipt") as any;', 'export const Tag = ["scr", "ipt"].join("");', 'const tag = "scr" + "ipt";\nexport { tag as Tag };', 'const tag = "scr" + "ipt";\nexport default tag;', 'export let Tag: any = () => null;']) {
+      expect(judge({ "src/components/New.tsx": `"use client";\n${line}` }), line).toMatch(/may not use/);
+    }
+    expect(judge({ "src/components/New.tsx": '"use client";\nexport const tag = "scr" + "ipt";', [PAGE]: `${APP[PAGE]}\nimport { tag as Tag } from "@/components/New";\nconst a = <Tag />;` })).toMatch(/may not use/);
+  });
+
+  it("refuses what the login page or only the admin's pages load", () => {
+    const tree = new Map([
+      ...Object.entries(APP),
+      ["src/app/layout.tsx", 'import { Theme } from "@/components/Theme";'],
+      ["src/components/Theme.tsx", '"use client";\nimport { Deep } from "./Deep";'],
+      ["src/components/Deep.tsx", '"use client";'],
+      ["src/app/(app)/admin/rules/page.tsx", 'import { Rules } from "@/components/Rules";\nimport { Card } from "@/components/Card";'],
+      ["src/components/Rules.tsx", '"use client";'],
+    ]);
+    const edit = (path: string) => refusal({ files: [{ path, mode: "100644" }], before: tree, after: tree });
+    for (const name of ["Theme", "Deep", "Rules"]) expect(edit(`src/components/${name}.tsx`), name).toMatch(/login, sign-up or admin/);
+    expect(edit(CARD)).toBeNull(); // the admin's pages use it, but so does the library
+  });
+
+  it("refuses a style sheet that loads something from elsewhere", () => {
+    for (const line of ['@plugin "./evil";', '@config "./evil";', '@import "./x.css";', '@import"https://example.com/x.css";', '@IMPORT url(x);', '@\\70lugin "./evil";', '@source "../../.env";', ".a { background: url(https://example.com/a) }", ".a { background: url( '//example.com/a') }", ".a { background: URL(\nhttps://example.com/a) }", '.a { background: url("/\\\\example.com") }', '.a { background: image-set("https://example.com/a" 1x) }', ".a { background: u\\72l(https://example.com/a) }"]) {
       expect(judge({ "src/app/globals.css": `${APP["src/app/globals.css"]}\n${line}` }), line).toMatch(/style sheet/);
     }
+    expect(judge({ "src/app/globals.css": `${APP["src/app/globals.css"]}\n.a { background: url("/icon.svg"), url(data:image/svg+xml;base64,AAAA) }` })).toBeNull();
   });
 
   it("holds for this repository", { timeout: 60_000 }, () => {
@@ -153,6 +251,7 @@ describe("what the bot's patch may change", () => {
     const tree = new Map(all.map((path) => [path, readFileSync(path, "utf8")]));
     const through = all.filter((path) => refusal({ files: [{ path, mode: "100644" }], before: tree, after: tree }) === null);
     for (const path of ["src/components/PlayerBar.tsx", "src/components/TopBar.tsx", "src/app/(app)/library/page.tsx", "src/ui/Button.tsx", "src/app/globals.css"]) expect(through).toContain(path);
+    for (const path of ["src/components/ZoomLock.tsx", "src/components/ThemeInit.tsx", "src/components/SharedGenreRulesEditor.tsx"]) expect(through).not.toContain(path);
     expect(through.filter((path) => /\/(lib|api|admin|login|signup)\/|layout|Account|Admin|Feedback|Intern/.test(path))).toEqual([]);
     // No server module counts as something the browser is sent already.
     const page = "src/components/PlayerBar.tsx";
