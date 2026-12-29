@@ -25,6 +25,7 @@ import {
   type TransitionPlan,
 } from "@/lib/mix-engine";
 import { jumpBeats, BEAT_JUMP_COUNT } from "@/lib/beat-grid";
+import { AudioBufferCache } from "@/lib/audioBufferCache";
 import { analyzeTrackFromUrl, fallbackAnalysis, type TrackAnalysis } from "@/lib/audio-analysis";
 import { getLyricalFingerprint } from "@/lib/lyrics";
 import { cancelHypePhrase, speakHypePhrase } from "@/lib/wordPlay";
@@ -680,7 +681,7 @@ export function DualDeckStage() {
   // normal transition take over), and whether its buffers are being prepared (the normal triggers wait, briefly).
   const vocalMashupTriedRef = useRef<string | null>(null);
   const vocalMashupPrepRef = useRef(false);
-  const mashupBufferCacheRef = useRef<Record<string, AudioBuffer>>({});
+  const mashupBufferCacheRef = useRef(new AudioBufferCache<AudioBuffer>());
   // Wall-clock (not track-relative) timestamp of the last mashup, since the
   // cooldown needs to span across tracks/transitions, not reset per-track
   // the way ambience's cooldown does.
@@ -867,7 +868,7 @@ export function DualDeckStage() {
       m.instGain?.disconnect();
     }
     resetDeckNodes(m.fromDeckId, 1);
-    m.releaseKeys?.forEach((key) => delete mashupBufferCacheRef.current[key]);
+    m.releaseKeys?.forEach((key) => mashupBufferCacheRef.current.delete(key));
     mashupRef.current = null;
     useStore.getState().setVocalMashup(null);
     useStore.getState().setIsTransitioning(false);
@@ -1104,12 +1105,12 @@ export function DualDeckStage() {
     const nextTrack = queue[0];
     const url = nextTrack ? stemAvailability[nextTrack.id] : null;
     const ctx = audioCtxRef.current;
-    if (!url || !ctx || mashupBufferCacheRef.current[url]) return;
+    if (!url || !ctx || mashupBufferCacheRef.current.get(url)) return;
     fetch(url)
       .then((res) => res.arrayBuffer())
       .then((arrayBuffer) => ctx.decodeAudioData(arrayBuffer))
       .then((buffer) => {
-        mashupBufferCacheRef.current[url] = buffer;
+        mashupBufferCacheRef.current.set(url, buffer);
       })
       .catch(() => {
         // Left uncached — startTransition's cache read just comes up empty and skips the overlay.
@@ -1357,12 +1358,12 @@ export function DualDeckStage() {
     const fx = aiFxPickId ? getEligibleFX(fxLibrary, activePlaylistTheme === "spooky").find((f) => f.id === aiFxPickId) : null;
     const url = fx?.sourceUrl ?? null;
     const ctx = audioCtxRef.current;
-    if (!url || !ctx || mashupBufferCacheRef.current[url]) return;
+    if (!url || !ctx || mashupBufferCacheRef.current.get(url)) return;
     fetch(url)
       .then((res) => res.arrayBuffer())
       .then((arrayBuffer) => ctx.decodeAudioData(arrayBuffer))
       .then((buffer) => {
-        mashupBufferCacheRef.current[url] = buffer;
+        mashupBufferCacheRef.current.set(url, buffer);
       })
       .catch(() => {
         // Left uncached — startTransition's cache read just comes up empty and skips the FX overlay.
@@ -1512,12 +1513,12 @@ export function DualDeckStage() {
     if (!currentTrack || currentTrack.source !== "local") return;
     const url = currentTrack.sourceUrl;
     const ctx = audioCtxRef.current;
-    if (!ctx || mashupBufferCacheRef.current[url]) return;
+    if (!ctx || mashupBufferCacheRef.current.get(url)) return;
     fetch(url)
       .then((res) => res.arrayBuffer())
       .then((arrayBuffer) => ctx.decodeAudioData(arrayBuffer))
       .then((buffer) => {
-        mashupBufferCacheRef.current[url] = buffer;
+        mashupBufferCacheRef.current.set(url, buffer);
       })
       .catch(() => {
         // Left uncached — the reverse-tail dispatch just skips the overlay (plain blend instead).
@@ -2341,7 +2342,7 @@ export function DualDeckStage() {
               : plan.effect === "vocal-layer"
                 ? (() => {
                     const url = useStore.getState().stemAvailability[nextTrack.id];
-                    const buf = url ? mashupBufferCacheRef.current[url] : null;
+                    const buf = url ? mashupBufferCacheRef.current.get(url) : null;
                     // Not decoded yet (or stems weren't actually ready) —
                     // graceful degradation: the transition still plays out
                     // as the plain equal-power blend already scheduled above.
@@ -2351,7 +2352,7 @@ export function DualDeckStage() {
                   ? (() => {
                       const fromTrack = useStore.getState().currentTrack;
                       const url = fromTrack?.source === "local" ? fromTrack.sourceUrl : null;
-                      const buf = url ? mashupBufferCacheRef.current[url] : null;
+                      const buf = url ? mashupBufferCacheRef.current.get(url) : null;
                       // Not decoded yet — graceful degradation: the transition
                       // still plays out as the plain equal-power blend already
                       // scheduled above, fromEl keeps playing forward normally.
@@ -2371,7 +2372,7 @@ export function DualDeckStage() {
         if (!aiFxPickId) return null;
         // Re-checked at the moment it would sound: the playlist may have changed since the pick was made.
         const fx = getEligibleFX(fxLibrary, activePlaylistTheme === "spooky").find((f) => f.id === aiFxPickId);
-        const buf = fx ? mashupBufferCacheRef.current[fx.sourceUrl] : null;
+        const buf = fx ? mashupBufferCacheRef.current.get(fx.sourceUrl) : null;
         return fx && buf
           ? startFxOverlayLayer(ctx, buf, aiFxPickStartOffsetSec ?? 0, aiFxPickVolumeMultiplier ?? 0.5, plan.windowSec, isHalloweenFx(fx))
           : null;
@@ -2547,12 +2548,12 @@ export function DualDeckStage() {
 
     /** Fetches and decodes a track's audio into an AudioBuffer for the mashup buffer-voice — cached by URL so a re-decode never happens twice for the same track. */
     async function decodeTrackBuffer(ctx: AudioContext, url: string): Promise<AudioBuffer> {
-      const cached = mashupBufferCacheRef.current[url];
+      const cached = mashupBufferCacheRef.current.get(url);
       if (cached) return cached;
       const res = await fetch(url);
       const arrayBuffer = await res.arrayBuffer();
       const buffer = await ctx.decodeAudioData(arrayBuffer);
-      mashupBufferCacheRef.current[url] = buffer;
+      mashupBufferCacheRef.current.set(url, buffer);
       return buffer;
     }
 
@@ -2783,7 +2784,7 @@ export function DualDeckStage() {
           // Already stopped — harmless.
         }
         m.instGain?.disconnect();
-        m.releaseKeys?.forEach((key) => delete mashupBufferCacheRef.current[key]);
+        m.releaseKeys?.forEach((key) => mashupBufferCacheRef.current.delete(key));
         const fromEl = deckEl(fromDeckId);
         if (fromEl) {
           fromEl.pause();
@@ -2820,13 +2821,13 @@ export function DualDeckStage() {
 
     /** The incoming track's instrumental (its mix minus its vocal stem) as a decoded buffer, cached under `key`. */
     function instrumentalBuffer(ctx: AudioContext, key: string, mix: AudioBuffer, vocal: AudioBuffer): AudioBuffer {
-      const cached = mashupBufferCacheRef.current[key];
+      const cached = mashupBufferCacheRef.current.get(key);
       if (cached) return cached;
       const channels = (b: AudioBuffer) => Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
       const inst = instrumentalFromMixAndVocal(channels(mix), channels(vocal));
       const out = ctx.createBuffer(inst.length, mix.length, mix.sampleRate);
       inst.forEach((data, c) => out.copyToChannel(data as Float32Array<ArrayBuffer>, c));
-      mashupBufferCacheRef.current[key] = out;
+      mashupBufferCacheRef.current.set(key, out);
       return out;
     }
 
@@ -2999,8 +3000,8 @@ export function DualDeckStage() {
           });
           gainsToDisconnect.forEach((g) => g.disconnect());
           if (startedFromDeck) resetDeckNodes(startedFromDeck, 1);
-          delete mashupBufferCacheRef.current[instKey];
-          delete mashupBufferCacheRef.current[nextTrack.sourceUrl];
+          mashupBufferCacheRef.current.delete(instKey);
+          mashupBufferCacheRef.current.delete(nextTrack.sourceUrl);
         }
       }
     }
@@ -4582,7 +4583,7 @@ export function DualDeckStage() {
       const existing = kept.get(url);
       if (existing) return existing;
       const reading = (async () => {
-        const cached = mashupBufferCacheRef.current[url];
+        const cached = mashupBufferCacheRef.current.get(url);
         let audio: AudioBuffer | null = cached ?? null;
         if (!audio) {
           const res = await fetch(url);
@@ -5054,7 +5055,7 @@ export function DualDeckStage() {
           currentTime >= voicesOverAt &&
           !state.forcedTransitionId && // a transition the user pinned for this mix is theirs to have
           vocalMashupTriedRef.current !== pair &&
-          mashupBufferCacheRef.current[vocalUrl] &&
+          mashupBufferCacheRef.current.get(vocalUrl) &&
           roomForMashup() &&
           isVocalMashupPair({ track, analysis: currentAnalysis }, { track: nextTrack, analysis: nextAnalysis })
         ) {

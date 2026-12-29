@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { formatRelativeTime, isRecentlyAdded } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
+import { useRevealed } from "@/components/RevealMore";
 import { ArtistLinks } from "@/components/ArtistLinks";
 import { AddToPlaylistButton } from "@/components/AddToPlaylistButton";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
@@ -62,9 +63,12 @@ export function TrackGrid({
     [playTrackList, playSong, singleSongs]
   );
 
+  const { visible, more } = useRevealed(tracks);
+
   return (
+    <>
     <div className="flex flex-wrap gap-4">
-      {tracks.map((track) => (
+      {visible.map((track) => (
         <TrackCard
           key={track.id}
           track={track}
@@ -80,6 +84,8 @@ export function TrackGrid({
         />
       ))}
     </div>
+    {more}
+    </>
   );
 }
 
