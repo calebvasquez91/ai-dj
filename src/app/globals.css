@@ -253,6 +253,16 @@ body {
   -webkit-backdrop-filter: blur(24px);
 }
 
+/* On phones and tablets the bars are solid. Safari there flickers when a frosted bar has to blur something that keeps moving behind it (the December
+   snow, the visualizer), and at 90% opacity there is next to nothing to see through it. */
+@media (hover: none) and (pointer: coarse) {
+  .surface-glass {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 /* Bungee reserved for the wordmark only — everything else uses the sans. Keeps
    the one small gradient flourish the old .retro-heading gave every heading,
    now scoped to just the brand mark. */

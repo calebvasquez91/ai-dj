@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useStore } from "@/lib/store";
+import { useRevealed } from "@/components/RevealMore";
 import { formatTime, formatTotalDuration } from "@/lib/format";
 import { describePlaylist, describedTempo } from "@/lib/playlistDescription";
 import { ConfirmSheet, IconButton, Text } from "@/ui";
@@ -114,6 +115,7 @@ function PlaylistContent() {
   const [pending, setPending] = useState<
     { kind: "rename"; from: string; to: string } | { kind: "delete" } | { kind: "remove"; trackId: string; title: string } | null
   >(null);
+  const { visible: visibleTracks, more: moreTracks } = useRevealed(playlist?.tracks ?? []);
 
   if (!playlist) {
     return (
@@ -207,7 +209,7 @@ function PlaylistContent() {
       ) : (
         <>
           <div className="flex flex-col gap-1">
-            {playlist.tracks.map((track, index) => {
+            {visibleTracks.map((track, index) => {
               // Auto-included via a tag-matching rule (e.g. Spooky Music's
               // halloween/spooky union) — there's no PlaylistTrack row to
               // reorder or remove, so offering those controls would silently
@@ -334,6 +336,7 @@ function PlaylistContent() {
               </div>
               );
             })}
+            {moreTracks}
           </div>
         </>
       )}

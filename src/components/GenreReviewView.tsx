@@ -3,6 +3,7 @@
 import { ArtistLinks } from "@/components/ArtistLinks";
 import { useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
+import { useRevealed } from "@/components/RevealMore";
 import { useGenreClient } from "@/lib/genreClient";
 import { reviewQueue, suggestionRows } from "@/lib/genreLibrary";
 import { GenrePicker } from "@/components/GenrePicker";
@@ -31,6 +32,7 @@ export function GenreReviewView() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const queue = useMemo(() => reviewQueue(library.map((t) => (fields[t.id] ? { ...t, ...fields[t.id] } : t))), [library, fields]);
+  const { visible, more } = useRevealed(queue);
 
   async function run(work: () => Promise<number>, done: (n: number) => string) {
     setBusy(true);
@@ -82,7 +84,7 @@ export function GenreReviewView() {
       {error && <p role="alert" className="text-xs text-accent-pink">{error}</p>}
 
       <ul className="flex flex-col gap-2">
-        {queue.map((track) => (
+        {visible.map((track) => (
           <ReviewRow
             key={track.id}
             track={track}
@@ -102,6 +104,7 @@ export function GenreReviewView() {
           />
         ))}
       </ul>
+      {more}
     </div>
   );
 }

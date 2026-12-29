@@ -9,6 +9,7 @@ import { searchTracksWithGenres } from "@/lib/search";
 import { useLiked } from "@/lib/liked";
 import { LIBRARY_VIEWS, artistsOf, likedTracks, parseLibraryView, type LibraryView } from "@/lib/library";
 import { TrackGrid } from "@/components/TrackGrid";
+import { useRevealed } from "@/components/RevealMore";
 import { AddSelectedToPlaylistButton } from "@/components/AddSelectedToPlaylistButton";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
 import { FxLibraryPanel } from "@/components/FxLibraryPanel";
@@ -66,6 +67,7 @@ function LibraryContent() {
     [pool, query]
   );
   const artists = useMemo(() => artistsOf(localLibrary), [localLibrary]);
+  const { visible: visibleArtists, more: moreArtists } = useRevealed(artists);
   const shufflableCount = filtered.filter((t) => t.playPreference !== "do-not").length;
 
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -246,7 +248,7 @@ function LibraryContent() {
           <Text variant="secondary">Artists show up here once you add music.</Text>
         ) : (
           <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 desktop:grid-cols-5">
-            {artists.map((a) => (
+            {visibleArtists.map((a) => (
               <li key={a.name}>
                 <MediaCard
                   cover={<CoverMosaic title={a.name} items={a.tracks.map((t) => ({ title: t.title, src: t.thumbnailUrl }))} />}
@@ -260,6 +262,7 @@ function LibraryContent() {
                 />
               </li>
             ))}
+            {moreArtists && <li className="col-span-full flex justify-center">{moreArtists}</li>}
           </ul>
         ))}
 

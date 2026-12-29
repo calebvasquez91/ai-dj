@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useStore } from "@/lib/store";
+import { useRevealed } from "@/components/RevealMore";
 import { formatTime } from "@/lib/format";
 import { TrackThumbnail } from "@/components/TrackThumbnail";
 import { ArtistLinks } from "@/components/ArtistLinks";
@@ -26,6 +27,7 @@ export function QueueBody() {
   const aiNextPickTrackId = useStore((s) => s.aiNextPickTrackId);
   const aiNextPickTransitionNote = useStore((s) => s.aiNextPickTransitionNote);
   const activePlaylistTheme = useStore((s) => s.activePlaylistTheme);
+  const { visible: visibleQueue, more: moreQueue } = useRevealed(queue);
   const [tab, setTab] = useState<PanelTab>("queue");
 
   const isSpooky = activePlaylistTheme === "spooky";
@@ -87,7 +89,7 @@ export function QueueBody() {
               <p className="px-1 text-xs text-muted">Nothing queued. Add tracks from Music Library or a playlist.</p>
             ) : (
               <div className="flex flex-col gap-1">
-                {queue.map((track, index) => (
+                {visibleQueue.map((track, index) => (
                   <div
                     key={`${track.id}-${index}`}
                     className="group flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-surface-hover"
@@ -119,6 +121,7 @@ export function QueueBody() {
                     </button>
                   </div>
                 ))}
+                {moreQueue}
               </div>
             )}
           </div>
