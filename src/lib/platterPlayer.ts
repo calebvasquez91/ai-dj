@@ -30,6 +30,8 @@ export interface PlatterDeps {
   getDestination: () => unknown;
   /** The gain the scratch plays at. Read on every move so the volume applies at once. */
   getLevel: () => number;
+  /** Called just before a stopped audio context is woken for this sound, so the deck engine does not take it for the system giving the audio back. */
+  onWake?: () => void;
   /** Frame scheduling for the freewheel; the browser's by default. */
   requestFrame?: (callback: (nowMs: number) => void) => number;
   cancelFrame?: (handle: number) => void;
@@ -115,7 +117,10 @@ export function createPlatterPlayer(deps: PlatterDeps) {
   function spin(deltaAngle: number, dtSec: number): boolean {
     const ctx = deps.getContext();
     if (!ctx || !record) return false;
-    if (ctx.state === "suspended") ctx.resume?.().catch(() => {});
+    if (ctx.state === "suspended") {
+      deps.onWake?.();
+      ctx.resume?.().catch(() => {});
+    }
     pendingAngle += deltaAngle;
     pendingDt += Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 0;
     if (pendingDt < MIN_SLICE_SEC) return true; // not enough time has passed to play: keep adding

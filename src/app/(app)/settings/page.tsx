@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { DjMoveSettingsSection } from "@/components/DjMoveSettingsSection";
 import { GenreTransitionSettingsSection } from "@/components/GenreTransitionSettingsSection";
+import { InternClockSettingsSection } from "@/components/InternClock";
 import { useSession } from "next-auth/react";
 import { THEME_PREFERENCES, useTheme, type ThemePreference } from "@/lib/theme";
 
@@ -50,6 +51,8 @@ export default function SettingsPage() {
         </div>
         <p className="text-sm text-muted">{HINT[preference]}</p>
       </section>
+
+      <InternClockSettingsSection />
 
       <DjMoveSettingsSection />
 

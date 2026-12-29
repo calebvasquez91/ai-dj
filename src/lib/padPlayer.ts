@@ -50,6 +50,8 @@ export interface PadPlayerDeps {
   getLevel: () => number;
   /** Fetches and decodes a sound file. */
   decode: (url: string) => Promise<unknown>;
+  /** Called just before a stopped audio context is woken for this sound, so the deck engine does not take it for the system giving the audio back. */
+  onWake?: () => void;
 }
 
 export type PadPressResult = "played" | "no-audio" | "failed" | "superseded";
@@ -140,7 +142,10 @@ export function createPadPlayer(deps: PadPlayerDeps) {
     if (!ctx) return "no-audio";
     const mine = (presses.get(slot) ?? 0) + 1;
     presses.set(slot, mine);
-    if (ctx.state === "suspended") ctx.resume?.().catch(() => {});
+    if (ctx.state === "suspended") {
+      deps.onWake?.();
+      ctx.resume?.().catch(() => {});
+    }
     const ready = buffers.get(fxId);
     const buffer = ready ?? (await load(fxId, url));
     if (presses.get(slot) !== mine) return "superseded";

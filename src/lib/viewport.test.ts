@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DESKTOP_MIN_WIDTH, TABLET_MIN_WIDTH, layoutForWidth, sidebarShowing, toggledSidebarChoice } from "./viewport";
+import { DESKTOP_MIN_WIDTH, LANDSCAPE_CONSOLE_MEDIA_QUERY, TABLET_MIN_WIDTH, layoutForWidth, sidebarShowing, toggledSidebarChoice } from "./viewport";
 
 describe("layoutForWidth", () => {
   it("is a phone below 600", () => {
@@ -25,6 +25,17 @@ describe("the breakpoints", () => {
     const css = readFileSync("src/app/globals.css", "utf8");
     expect(css.match(/--breakpoint-tablet:\s*(\d+)px/)?.[1]).toBe(String(TABLET_MIN_WIDTH));
     expect(css.match(/--breakpoint-desktop:\s*(\d+)px/)?.[1]).toBe(String(DESKTOP_MIN_WIDTH));
+  });
+});
+
+describe("LANDSCAPE_CONSOLE_MEDIA_QUERY", () => {
+  it("is a valid list of two landscape-only queries: a short screen, or a touch tablet", () => {
+    const parts = LANDSCAPE_CONSOLE_MEDIA_QUERY.split(", ");
+    expect(parts).toHaveLength(2);
+    for (const part of parts) expect(part.startsWith("(orientation: landscape)")).toBe(true);
+    expect(parts[0]).toContain("max-height: 520px");
+    expect(parts[1]).toContain("pointer: coarse");
+    expect(parts[1]).toContain("hover: none");
   });
 });
 

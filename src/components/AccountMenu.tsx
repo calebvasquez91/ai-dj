@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ShieldIcon, SlidersIcon, SparklesIcon, StarIcon } from "@/components/Icons";
+import { FeedbackBadge } from "@/components/FeedbackBadge";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
 import { useFeedbackUi } from "@/lib/feedbackUi";
 
@@ -64,6 +65,7 @@ export function AccountMenu({ placement = "below" }: { placement?: "below" | "ab
       >
         {who.trim().charAt(0) || "?"}
       </button>
+      {!open && isAdmin && <FeedbackBadge className="pointer-events-none absolute -right-1.5 -top-1.5" />}
       {open && (
         <div
           ref={cardRef}
@@ -101,6 +103,7 @@ export function AccountMenu({ placement = "below" }: { placement?: "below" | "ab
             >
               <ShieldIcon size={18} />
               Admin
+              <FeedbackBadge className="ml-auto" />
             </Link>
           )}
           <button

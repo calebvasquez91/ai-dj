@@ -9,6 +9,8 @@ import { CloseIcon } from "@/components/Icons";
 import { EqBoard } from "@/components/EqBoard";
 import { SoundPicker } from "@/components/SoundPicker";
 import { Turntable } from "@/components/Turntable";
+import { DjConsoleTransport } from "@/components/DjConsoleTransport";
+import { useIsLandscapeConsole } from "@/lib/useMediaQuery";
 import type { FxSound } from "@/types/music";
 
 /** What the list of sounds is open for: a pad (held), or the turntable disc. */
@@ -25,6 +27,8 @@ const HELD_CLICK_WINDOW_MS = 600;
  * not a start/stop switch). Hold a pad and a list of sounds opens: pick one and it is on that pad (an empty pad opens the list when tapped, too). Reset all clears the whole board.
  * The sounds are the FX library's own, filtered by getEligibleFX like everywhere else (Halloween sounds only while Spooky Music plays). The pads play through the deck engine's
  * master graph (DualDeckStage + lib/padPlayer.ts), on top of whatever the Auto DJ is doing; nothing here switches the Auto DJ's own FX or scratches off.
+ * A phone or touch tablet held sideways (useIsLandscapeConsole) gets the same board as one full-screen console that never scrolls: the EQ down the left, the pads in the middle, the turntable on the
+ * right and the transport along the bottom. The pads, EQ and disc are the very same components and handlers in both forms.
  */
 export function DjBoard() {
   const open = useDjBoard((s) => s.open);
@@ -36,6 +40,7 @@ export function DjBoard() {
   const fxLibrary = useStore((s) => s.fxLibrary);
   const fxLibraryLoaded = useStore((s) => s.fxLibraryLoaded);
   const spooky = useStore((s) => s.activePlaylistTheme === "spooky");
+  const landscape = useIsLandscapeConsole();
 
   const [picker, setPicker] = useState<PickerTarget | null>(null);
   const [pressed, setPressed] = useState<number | null>(null);
@@ -130,13 +135,18 @@ export function DjBoard() {
 
   return (
     <>
-      <div className="fixed inset-x-0 top-0 bottom-[var(--dock-h)] z-[55] bg-black/50" onClick={close} aria-hidden="true" />
+      {!landscape && <div className="fixed inset-x-0 top-0 bottom-[var(--dock-h)] z-[55] bg-black/50" onClick={close} aria-hidden="true" />}
       <section
         aria-label="DJ board"
-        className="fixed left-[max(1rem,env(safe-area-inset-left))] right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(var(--chrome-bottom)+0.5rem)] z-[60] mx-auto flex max-h-[calc(100dvh-var(--chrome-bottom)-4rem)] max-w-3xl flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-elevate-lg"
+        data-layout={landscape ? "console" : "sheet"}
+        className={
+          landscape
+            ? "fixed inset-0 z-[60] flex flex-col gap-2 overflow-hidden bg-surface pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]"
+            : "fixed left-[max(1rem,env(safe-area-inset-left))] right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(var(--chrome-bottom)+0.5rem)] z-[60] mx-auto flex max-h-[calc(100dvh-var(--chrome-bottom)-4rem)] max-w-3xl flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-elevate-lg"
+        }
         data-no-swipe=""
       >
-        <div className="flex items-center justify-between">
+        <div className="flex shrink-0 items-center justify-between">
           <h2 className="text-sm heading">DJ board</h2>
           <div className="flex items-center gap-2">
             <button
@@ -168,11 +178,17 @@ export function DjBoard() {
             </button>
           </div>
         </div>
-        <p className="-mt-1 text-xs text-muted">
+        <p className={`-mt-1 text-xs text-muted ${landscape ? "sr-only" : ""}`}>
           Hold a pad to choose its sound from a list. Press a pad to play it, and press it again and again to stutter it. Reset all empties the whole board.
         </p>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" role="group" aria-label="Pads">
+        <div className={landscape ? "flex min-h-0 flex-1 gap-2" : "contents"}>
+        {landscape && (
+          <div className="w-[22%] min-w-32 max-w-56 shrink-0">
+            <EqBoard compact rail />
+          </div>
+        )}
+        <div className={landscape ? "grid min-h-0 min-w-0 flex-1 grid-cols-2 grid-rows-2 gap-2" : "grid grid-cols-2 gap-3 sm:grid-cols-4"} role="group" aria-label="Pads">
           {Array.from({ length: PAD_COUNT }, (_, i) => {
             const { name, usable } = padLabel(pads[i]);
             const filled = pads[i] != null;
@@ -262,7 +278,7 @@ export function DjBoard() {
                   setPressed(i);
                   setTimeout(() => setPressed((p) => (p === i ? null : p)), 150);
                 }}
-                className={`relative flex min-h-24 min-w-0 touch-none select-none [-webkit-touch-callout:none] flex-col overflow-hidden items-center justify-center gap-1 rounded-card border-2 p-2 text-center text-sm transition-transform ${
+                className={`relative flex ${landscape ? "min-h-0" : "min-h-24"} min-w-0 touch-none select-none [-webkit-touch-callout:none] flex-col overflow-hidden items-center justify-center gap-1 rounded-card border-2 p-2 text-center text-sm transition-transform ${
                   isTarget ? "border-accent bg-accent/20" : filled ? "border-accent-purple/60 bg-surface-raised" : "border-dashed border-border/40 bg-surface-raised/50"
                 } ${pressed === i ? "scale-95 shadow-[0_0_14px_var(--accent-purple)]" : ""} ${filled && !usable ? "opacity-50" : ""}`}
               >
@@ -280,8 +296,37 @@ export function DjBoard() {
           })}
         </div>
 
-        <EqBoard compact />
+        {landscape ? (
+          <div className="flex w-[26%] min-w-36 max-w-64 shrink-0 flex-col items-center justify-center gap-2 rounded-card bg-surface-raised p-2">
+            <Turntable
+              discSize="w-[clamp(5.5rem,36dvh,12rem)]"
+              recordName={recordLabel({
+                record,
+                name: record ? byId.get(record)?.name : undefined,
+                usable: record ? (byId.get(record) ? isHalloweenFx(byId.get(record)!) === spooky : false) : true,
+                inUse: recordInUse,
+                status: recordStatus,
+              })}
+            />
+            <div className="flex flex-wrap justify-center gap-1.5">
+              <button type="button" onClick={() => setPicker({ kind: "disc" })} aria-haspopup="dialog" className="btn-outline !text-xs">
+                Choose a record
+              </button>
+              {record != null && (
+                <button type="button" onClick={() => useDjBoard.getState().setRecord(null)} className="btn-outline !text-xs">
+                  Built-in
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+        </div>
 
+        {landscape && <DjConsoleTransport />}
+
+        {!landscape && <EqBoard compact />}
+
+        {!landscape && (
         <div className="flex flex-wrap items-center gap-4">
           <Turntable
             recordName={recordLabel({
@@ -309,6 +354,7 @@ export function DjBoard() {
             </div>
           </div>
         </div>
+        )}
       </section>
 
       {picker && (

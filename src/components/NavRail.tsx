@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AccountMenu } from "@/components/AccountMenu";
 import { ShieldIcon, SlidersIcon, SparklesIcon } from "@/components/Icons";
+import { FeedbackBadge } from "@/components/FeedbackBadge";
 import { useIsAdmin } from "@/components/FeedbackOwnerProvider";
 import { NAV_ICONS, type NavIcon } from "@/components/navIcons";
 import { NAV_TABS, activeTabHref } from "@/lib/navTabs";
@@ -21,6 +22,7 @@ function RailLink({ href, label, icon: Icon, active }: { href: string; label: st
     >
       {active && <span aria-hidden="true" className="accent-gradient absolute -left-2 top-3 bottom-3 w-0.5 rounded-full" />}
       <Icon size={22} />
+      {href === "/admin" && <FeedbackBadge className="absolute right-0 top-0" />}
     </Link>
   );
 }
@@ -37,7 +39,8 @@ export function NavRail() {
   return (
     <nav
       aria-label="Main"
-      className="hidden w-16 shrink-0 flex-col items-center gap-1 border-r border-border/10 surface-glass py-3 pl-[env(safe-area-inset-left)] tablet:flex desktop:hidden"
+      // Layered above the page for the account card, like TopBar's header, and above that header too: on a short screen the card reaches up to it.
+      className="relative z-[35] hidden w-16 shrink-0 flex-col items-center gap-1 border-r border-border/10 surface-glass py-3 pl-[env(safe-area-inset-left)] tablet:flex desktop:hidden"
     >
       <Link href="/" aria-label="Que DJ, go to Home" className="wordmark mb-2 text-center text-sm leading-tight">
         Que DJ

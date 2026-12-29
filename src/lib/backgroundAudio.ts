@@ -105,6 +105,37 @@ export function wakeVerdict(i: WakeInput): { resume: boolean; dropMorph: boolean
   return { resume: false, dropMorph: dropIfMorph && (audioClockBehind || wasStopped), giveUp: false };
 }
 
+/** Sent on window when something outside the player (the lock screen's or a Bluetooth device's Play button) wants the sound back right now, inside the press itself. */
+export const WAKE_AUDIO_EVENT = "quedj:wake-audio";
+
+/**
+ * Sent on window when the user has settled a pause the app made for an interruption, in a way that does not change `isPlaying`: Pause or Stop on
+ * the lock screen or a headset while the app is already paused, or a DJ pad or the disc waking the audio for its own sound. The music then waits
+ * for Play instead of coming back by itself.
+ */
+export const SETTLE_INTERRUPTION_EVENT = "quedj:settle-interruption";
+
+/**
+ * How long after the app paused itself because the system took the audio away (a phone call, another app) a return of the
+ * audio still brings the music back by itself. Past it the stop is treated as the user's own: coming back to the app an
+ * hour later must not start music nobody asked for.
+ */
+export const AUTO_RESUME_WINDOW_MS = 30 * 60 * 1000;
+
+/** Whether an interruption that began at `interruptedAtMs` (null: none) can still be answered with an automatic resume at `nowMs`. Both are Date.now() times: performance.now() may stand still while a phone sleeps. */
+export function interruptionResumable(interruptedAtMs: number | null, nowMs: number): boolean {
+  return interruptedAtMs != null && nowMs >= interruptedAtMs && nowMs - interruptedAtMs <= AUTO_RESUME_WINDOW_MS;
+}
+
+/**
+ * A deck whose <audio> element the system paused (an interruption pauses it, and nothing restarts it, so the app says
+ * "playing" and is silent) while the app wants sound. Not when it ended, has nothing loaded, or is deliberately paused by
+ * a transition, loop, reverse or other move that has taken the track over (`busy`).
+ */
+export function shouldRestartDeck(d: { wantPlaying: boolean; paused: boolean; ended: boolean; hasSource: boolean; busy: boolean }): boolean {
+  return d.wantPlaying && d.paused && !d.ended && d.hasSource && !d.busy;
+}
+
 /** How long a deck's gain may sit near zero while its track is playing and nothing is fading it, before it is judged stuck. */
 export const STUCK_MUTE_MS = 2500;
 /** A gain under this, outside any fade, is a muted deck. */

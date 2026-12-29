@@ -7,6 +7,9 @@
  * submission arriving while the owner reads would push every item down one place and the next page would repeat the
  * last item of the one before. Anything newer than that moment is counted and offered as a refresh instead.
  */
+import { canRetryFix } from "@/lib/feedbackBot";
+import { readImagesJson } from "@/lib/feedbackImages";
+import { FINDING_LABELS, isFinding } from "@/lib/internShift";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
@@ -47,6 +50,12 @@ export interface InboxItem {
   createdAt: string;
   emailedAt: string | null;
   user: { email: string; name: string | null };
+  /** The name an intern was clocked in under, and what they found, in words. */
+  internName: string | null;
+  finding: string | null;
+  imageCount: number;
+  /** The fix bot's work on it, or null when it was never started. */
+  fix: { status: string; prUrl: string | null; note: string | null; canRetry: boolean } | null;
 }
 
 export interface InboxData {
@@ -87,11 +96,32 @@ const INBOX_SELECT = {
 /** The part of the Prisma client the inbox uses, with its real types: renaming a Feedback column breaks the build here. */
 export interface InboxDb {
   feedback: Pick<typeof prisma.feedback, "groupBy" | "count" | "findMany">;
+  feedbackDetail: Pick<typeof prisma.feedbackDetail, "findMany">;
+  feedbackFix: Pick<typeof prisma.feedbackFix, "findMany">;
 }
 
 /** The error Prisma raises when the table isn't there (it hasn't been created yet: prisma/feedback-table.sql). */
 function isMissingTable(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2021";
+}
+
+/** The screenshots, intern names and bot status for these submissions. Read apart from them so the inbox still opens before prisma/intern-feedback.sql has been run. */
+async function loadExtras(ids: string[], db: InboxDb, now: Date) {
+  const where = { feedbackId: { in: ids } };
+  const [details, fixes] = await Promise.all([db.feedbackDetail.findMany({ where }), db.feedbackFix.findMany({ where })]).catch((err) => {
+    if (!isMissingTable(err)) throw err;
+    return [[], []];
+  });
+  return (id: string): Pick<InboxItem, "internName" | "finding" | "imageCount" | "fix"> => {
+    const detail = details.find((d) => d.feedbackId === id);
+    const fix = fixes.find((f) => f.feedbackId === id);
+    return {
+      internName: detail?.internName ?? null,
+      finding: isFinding(detail?.finding) ? FINDING_LABELS[detail.finding] : null,
+      imageCount: readImagesJson(detail?.imagesJson).length,
+      fix: fix ? { status: fix.status, prUrl: fix.prUrl, note: fix.note, canRetry: canRetryFix(fix.status, fix.updatedAt, now) } : null,
+    };
+  };
 }
 
 export async function loadFeedbackInbox(query: InboxQuery, db: InboxDb = prisma, now: Date = new Date()): Promise<InboxResult> {
@@ -122,6 +152,8 @@ export async function loadFeedbackInbox(query: InboxQuery, db: InboxDb = prisma,
       select: INBOX_SELECT,
     });
 
+    const extras = await loadExtras(rows.map((r) => r.id), db, now);
+
     return {
       ok: true,
       data: {
@@ -135,6 +167,7 @@ export async function loadFeedbackInbox(query: InboxQuery, db: InboxDb = prisma,
           createdAt: row.createdAt.toISOString(),
           emailedAt: row.emailedAt ? row.emailedAt.toISOString() : null,
           user: { email: row.user.email, name: row.user.name },
+          ...extras(row.id),
         })),
         total,
         allTotal,

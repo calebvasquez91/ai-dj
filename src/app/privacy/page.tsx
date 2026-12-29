@@ -39,9 +39,11 @@ export default function PrivacyPage() {
           <p className="text-sm">
             If you rate the app or send a comment from the feedback pop-up, we store the star
             rating, your comment, the page you were on, the app version, your browser&apos;s
-            description of itself (its user agent), and your account, so we can read it and reply.
-            We email it to the developer. It is only used to improve Que DJ and is never sold or
-            shared with anyone else. Deleting your account deletes the feedback saved with it.
+            description of itself (its user agent), any screenshots you add, and your account, so we
+            can read it and reply. It goes to the developer. We may use an AI service (Anthropic&apos;s
+            Claude, run through GitHub) to work on a fix: it gets the comment, rating, page, app version,
+            browser and screenshots, but not your account. Intern accounts also have their shift times
+            and time in the app recorded. It is only used to improve Que DJ and is never sold. Deleting your account deletes the feedback saved with it.
           </p>
         </section>
 
